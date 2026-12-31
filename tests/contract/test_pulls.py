@@ -90,7 +90,9 @@ async def test_captured_pull_pages_and_incremental_overlap(owner_client: Any) ->
     assert history.totals.character_draws == len(first["list"]) + len(last["list"])
     assert len(history.pools) == len(records.pools)
     assert history.records[0].item.name == first["list"][0]["charName"]
-    assert history.records[0].pulled_at == datetime.fromtimestamp(int(first["list"][0]["gachaTs"]) / 1000, UTC)
+    assert history.records[0].pulled_at == datetime.fromtimestamp(
+        int(first["list"][0]["gachaTs"]) / 1000, UTC
+    )
     assert (_SPECIAL, cursor) in records.calls
     assert not history.complete_history
 
@@ -126,7 +128,11 @@ async def test_pity_counts_paid_draws_across_limited_streams_and_weapon_separate
     history = await client.endfield.pulls(token="fixture-token")
     pity = {counter.banner_id: counter for counter in history.pity}
     assert history.totals.model_dump() == {
-        "character_draws": 3, "weapon_draws": 1, "free_draws": 1, "six_star_draws": 2, "gifts": 1,
+        "character_draws": 3,
+        "weapon_draws": 1,
+        "free_draws": 1,
+        "six_star_draws": 2,
+        "gifts": 1,
     }
     assert history.records[0].is_draw is False and not history.records[0].item.id
     assert pity["banner-a"].current == pity["banner-b"].current == 1
@@ -199,7 +205,9 @@ async def test_after_is_exclusive_and_requires_timezone(owner_client: Any) -> No
 
 async def test_saved_owner_is_checked_before_any_record_request(owner_client: Any) -> None:
     client, records = owner_client
-    history = PullHistory(player=PlayerIdentity(skport_id="social-owner", game_uid="other-game-owner", server_id="3"))
+    history = PullHistory(
+        player=PlayerIdentity(skport_id="social-owner", game_uid="other-game-owner", server_id="3")
+    )
     with pytest.raises(ConfigError, match="different SKPORT account or Endfield role"):
         await client.endfield.pulls(token="fixture-token", since=history)
     assert not records.calls

@@ -99,8 +99,11 @@ def test_a_merged_price_across_skill_ranks_is_unallocated() -> None:
     prices[3] = None
 
     guide = wiki_upgrade_guide(page)
-    ranked = [step for step in guide.steps if step.skill_kind == "Basic Attack" and step.rank in {2, 3}
-              and not step.mastery]
+    ranked = [
+        step
+        for step in guide.steps
+        if step.skill_kind == "Basic Attack" and step.rank in {2, 3} and not step.mastery
+    ]
     assert len(ranked) == 2
     assert all(step.cost_status == "partial" for step in ranked)
     assert all(step.costs[0].materials for step in ranked)

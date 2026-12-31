@@ -39,7 +39,9 @@ async def test_attendance_preserves_raw_default_and_normalizes_slots(monkeypatch
     assert status.has_today == response["hasToday"]
     assert status.current_at == datetime.fromtimestamp(int(response["currentTs"]), UTC)
     assert [day.award_id for day in status.available_days] == [
-        day["awardId"] for day in response["calendar"] + response["first"] if day["available"] and not day["done"]
+        day["awardId"]
+        for day in response["calendar"] + response["first"]
+        if day["available"] and not day["done"]
     ]
     assert all(reward.id and reward.count > 0 for reward in status.rewards_by_id.values())
 

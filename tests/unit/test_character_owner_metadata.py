@@ -49,7 +49,10 @@ async def test_normalized_lookup_has_named_owner_without_duplicate_snapshot_fetc
         build = await character_client.character(skport_id="public-social", lang="ko", full=full, **selector)
         snapshot, detail = character_client.raw.detail, character_client.raw.character
         assert (build.owner.skport_id, build.owner.game_uid, build.owner.server_id, build.owner.name) == (
-            "public-social", "public-role", "3", "Public player"
+            "public-social",
+            "public-role",
+            "3",
+            "Public player",
         )
         snapshot.assert_awaited_once_with(Target("public-social", "public-role", "3"), lang="ko")
         character_client.raw.owned_card.assert_not_awaited()
@@ -58,7 +61,10 @@ async def test_normalized_lookup_has_named_owner_without_duplicate_snapshot_fetc
         build = await character_client.owned_character(token="owner-token", lang="ko", full=full, **selector)
         snapshot, detail = character_client.raw.owned_card, character_client.raw.owned_character
         assert (build.owner.skport_id, build.owner.game_uid, build.owner.server_id, build.owner.name) == (
-            "owner-social", "owner-role", "2", "Owner player"
+            "owner-social",
+            "owner-role",
+            "2",
+            "Owner player",
         )
         snapshot.assert_awaited_once_with(token="owner-token", role=Role("owner-role", "2"), lang="ko")
         character_client.api.pool.credential_for.assert_awaited_once_with("owner-token")
@@ -76,10 +82,14 @@ async def test_raw_direct_id_lookup_retains_single_character_fetch(
     character_client: EndfieldClient, scope: str
 ) -> None:
     if scope == "public":
-        record = await character_client.character(skport_id="public-social", char_id="opaque-character", raw=True)
+        record = await character_client.character(
+            skport_id="public-social", char_id="opaque-character", raw=True
+        )
         character_client.raw.character.assert_awaited_once()
     else:
-        record = await character_client.owned_character(token="owner-token", char_id="opaque-character", raw=True)
+        record = await character_client.owned_character(
+            token="owner-token", char_id="opaque-character", raw=True
+        )
         character_client.raw.owned_character.assert_awaited_once()
     assert record["id"] == "opaque-character"
     character_client.raw.detail.assert_not_awaited()

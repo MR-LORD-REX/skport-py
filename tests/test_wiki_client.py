@@ -132,11 +132,13 @@ def test_stats_keep_source_alternatives_when_overview_differs_from_level_tab() -
 
 
 async def test_optional_banner_and_material_metadata_preserve_core_results() -> None:
-    api = WikiAPI({
-        endpoints.CHAR_BANNERS: _fixture("char_banners"),
-        endpoints.WIKI_INFO: _fixture("wiki_operator_en"),
-        endpoints.WIKI_ITEMS: NetworkError("unavailable"),
-    })
+    api = WikiAPI(
+        {
+            endpoints.CHAR_BANNERS: _fixture("char_banners"),
+            endpoints.WIKI_INFO: _fixture("wiki_operator_en"),
+            endpoints.WIKI_ITEMS: NetworkError("unavailable"),
+        }
+    )
     client = EndfieldClient(api)
     (banner,) = await client.char_banners(ttl=0)
     assert banner.items[0].wiki_id == "1993" and banner.issues
@@ -145,7 +147,11 @@ async def test_optional_banner_and_material_metadata_preserve_core_results() -> 
     assert any(issue.code == "metadata_lookup_failed" for issue in guide.issues)
     assert guide.total([step.id for step in guide.steps if step.kind == "promotion"]).complete
 
-    api.data[endpoints.WIKI_ITEMS] = {"items": {"1993": _item("1993", "Kay")}, "mainTypes": {}, "subTypes": {}}
+    api.data[endpoints.WIKI_ITEMS] = {
+        "items": {"1993": _item("1993", "Kay")},
+        "mainTypes": {},
+        "subTypes": {},
+    }
     (hydrated,) = await client.char_banners()
     assert hydrated.items[0].name == "Kay"
     assert hydrated.items[0].id == banner.items[0].id

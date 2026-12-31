@@ -44,7 +44,10 @@ async def test_owner_activity_preserves_identity_source_clock_and_overflow(
 
     assert isinstance(report, LiveStatus)
     assert (report.player.skport_id, report.player.game_uid, report.player.server_id, report.player.name) == (
-        "owner-social", "owner-role", "2", "Owner"
+        "owner-social",
+        "owner-role",
+        "2",
+        "Owner",
     )
     assert report.server_time == datetime.fromtimestamp(1_700_000_000, UTC)
     assert report.sanity.current == 300 and report.sanity.maximum == 240

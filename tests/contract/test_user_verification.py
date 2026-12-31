@@ -31,7 +31,9 @@ VIEWER_TOKEN = "test-viewer-token"
 
 
 def social(user_id: str, username: str) -> dict[str, Any]:
-    return {"user": {"basicUser": {"id": user_id, "nickname": username, "avatar": "https://example.test/a.png"}}}
+    return {
+        "user": {"basicUser": {"id": user_id, "nickname": username, "avatar": "https://example.test/a.png"}}
+    }
 
 
 def bindings(scope: str) -> dict[str, Any]:
@@ -55,7 +57,9 @@ def bindings(scope: str) -> dict[str, Any]:
             }
         )
     return {
-        "list": [{"appCode": "endfield", "defaultUid": f"publisher-{scope}-primary", "bindingList": accounts}],
+        "list": [
+            {"appCode": "endfield", "defaultUid": f"publisher-{scope}-primary", "bindingList": accounts}
+        ],
         "serverDefaultBinding": {},
     }
 
@@ -116,7 +120,9 @@ async def verification() -> AsyncIterator[tuple[EndfieldClient, VerificationAPI]
         await api.pool.close()
 
 
-def assert_lightweight_uncached(client: EndfieldClient, api: VerificationAPI, expected_calls: int = 2) -> None:
+def assert_lightweight_uncached(
+    client: EndfieldClient, api: VerificationAPI, expected_calls: int = 2
+) -> None:
     assert len(api.calls) == expected_calls
     assert all(method == "GET" and kwargs["ttl"] == 0 for method, _, kwargs in api.calls)
     assert client._assets is None and client._build_service is None
@@ -141,7 +147,8 @@ async def test_public_verification_returns_distinct_social_and_game_names(
     }
     assert all(kwargs["token"] is None for _, _, kwargs in api.calls)
     assert {path: kwargs["params"] for _, path, kwargs in api.calls} == {
-        ep.BINDING: {"uid": PUBLIC_ID}, ep.PROFILE: {"id": PUBLIC_ID}
+        ep.BINDING: {"uid": PUBLIC_ID},
+        ep.PROFILE: {"id": PUBLIC_ID},
     }
     assert api.authenticated_tokens == [VIEWER_TOKEN, VIEWER_TOKEN]
     assert_lightweight_uncached(client, api)
@@ -154,7 +161,10 @@ async def test_public_verification_selects_explicit_nondefault_role_and_language
     client, api = verification
     user = await client.verify_skid(PUBLIC_ID, role_id="public-secondary-role", server_id="3", lang=language)
     assert (user.game_uid, user.in_game_name, user.server_id, user.server_name) == (
-        "public-secondary-role", "Public Secondary Endmin", "3", "America"
+        "public-secondary-role",
+        "Public Secondary Endmin",
+        "3",
+        "America",
     )
     assert all(kwargs["lang"] == language for _, _, kwargs in api.calls)
     assert_lightweight_uncached(client, api)
@@ -167,7 +177,11 @@ async def test_token_verification_does_not_substitute_public_user_or_rotate_owne
     client, api = verification
     user = await client.verify_token(token=OWNER_TOKEN) if keyword else await client.verify_token(OWNER_TOKEN)
     assert (user.skport_id, user.skport_username, user.game_uid, user.in_game_name, user.source_scope) == (
-        OWNER_ID, "Owner SKPort username", "owner-primary-role", "Owner Primary Endmin", "owner"
+        OWNER_ID,
+        "Owner SKPort username",
+        "owner-primary-role",
+        "Owner Primary Endmin",
+        "owner",
     )
     assert api.authenticated_tokens == [OWNER_TOKEN, OWNER_TOKEN]
     assert all(kwargs["token"] == OWNER_TOKEN and kwargs["params"] is None for _, _, kwargs in api.calls)
@@ -176,7 +190,13 @@ async def test_token_verification_does_not_substitute_public_user_or_rotate_owne
     rendered = user.model_dump_json() + repr(user)
     assert all(secret not in rendered for secret in (OWNER_TOKEN, "credential-", "signing-key-"))
     assert set(user.model_dump()) == {
-        "skport_id", "skport_username", "game_uid", "in_game_name", "server_id", "server_name", "source_scope"
+        "skport_id",
+        "skport_username",
+        "game_uid",
+        "in_game_name",
+        "server_id",
+        "server_name",
+        "source_scope",
     }
     public = await client.verify_skid(PUBLIC_ID)
     assert public.skport_id == PUBLIC_ID and public.source_scope == "public"
@@ -190,7 +210,9 @@ async def test_token_verification_selects_only_explicit_owned_role(
     client, api = verification
     user = await client.verify_token(OWNER_TOKEN, role=role, lang="ja")
     assert (user.game_uid, user.in_game_name, user.server_id) == (
-        "owner-secondary-role", "Owner Secondary Endmin", "3"
+        "owner-secondary-role",
+        "Owner Secondary Endmin",
+        "3",
     )
     assert all(kwargs["token"] == OWNER_TOKEN and kwargs["lang"] == "ja" for _, _, kwargs in api.calls)
     assert_lightweight_uncached(client, api)
@@ -234,8 +256,14 @@ async def test_invalid_public_identifier_is_rejected_before_io(
 @pytest.mark.parametrize("scope", ["public", "owner"])
 @pytest.mark.parametrize(
     "response",
-    [None, {}, {"user": []}, {"user": {"basicUser": []}}, {"user": {"basicUser": {"nickname": "Name"}}},
-     {"user": {"basicUser": {"id": PUBLIC_ID}}}],
+    [
+        None,
+        {},
+        {"user": []},
+        {"user": {"basicUser": []}},
+        {"user": {"basicUser": {"nickname": "Name"}}},
+        {"user": {"basicUser": {"id": PUBLIC_ID}}},
+    ],
 )
 async def test_malformed_social_profile_does_not_verify(
     verification: tuple[EndfieldClient, VerificationAPI], scope: str, response: Any

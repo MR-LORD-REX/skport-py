@@ -24,7 +24,9 @@ async def main() -> None:
         hard = "unknown" if banner.current is None else str(banner.current)
         print(f"{banner.name or banner.banner_id}: hard pity {hard}/{banner.hard_limit or '?'}.")
         if banner.featured_guarantee is not None:
-            print(f"  {banner.total} paid draws observed toward a {banner.featured_guarantee}-draw threshold.")
+            print(
+                f"  {banner.total} paid draws observed toward a {banner.featured_guarantee}-draw threshold."
+            )
     for issue in history.issues:
         print(issue.message)
 

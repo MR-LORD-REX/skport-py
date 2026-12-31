@@ -50,7 +50,9 @@ def test_wiki_operator_exposes_readable_content_and_material_links() -> None:
     recommendation = next(section for section in page.sections if section.title == "Game Recommendation")
     (entry,) = recommendation.entries
     table = next(block for block in entry.blocks if block.kind == "table")
-    refs = [ref for row in table.rows for cell in row if cell for block in cell.blocks for ref in block.item_refs]
+    refs = [
+        ref for row in table.rows for cell in row if cell for block in cell.blocks for ref in block.item_refs
+    ]
     assert refs[0].id == recommendation.items[0].id
     assert refs[0].display_type
     assert entry.text
@@ -58,11 +60,15 @@ def test_wiki_operator_exposes_readable_content_and_material_links() -> None:
 
 
 def test_wiki_expands_only_links_in_the_supplied_index() -> None:
-    summary = next(row for row in wiki_catalog(_captured("wiki_weapons"), _SOURCE) if row.name == "Sweet Deal")
+    summary = next(
+        row for row in wiki_catalog(_captured("wiki_weapons"), _SOURCE) if row.name == "Sweet Deal"
+    )
     page = wiki_page(_captured("wiki_operator_en"), _SOURCE, index={summary.id: summary})
     section = next(section for section in page.sections if section.title == "Game Recommendation")
     table = next(block for block in section.entries[0].blocks if block.kind == "table")
-    refs = [ref for row in table.rows for cell in row if cell for block in cell.blocks for ref in block.item_refs]
+    refs = [
+        ref for row in table.rows for cell in row if cell for block in cell.blocks for ref in block.item_refs
+    ]
     named = next(ref for ref in refs if ref.id == summary.id)
     assert named.item and named.item.name == summary.name
     assert summary.name in section.text
@@ -78,7 +84,9 @@ def test_wiki_localized_sections_and_empty_weapon_article() -> None:
     assert localized.sections[0].fields[0].label == "コードネーム"
     assert any(
         block.kind == "video" and block.url
-        for section in localized.sections for entry in section.entries for block in entry.blocks
+        for section in localized.sections
+        for entry in section.entries
+        for block in entry.blocks
     )
     assert not localized.issues
 
@@ -93,35 +101,39 @@ def test_wiki_localized_sections_and_empty_weapon_article() -> None:
 
 
 def test_wiki_preserves_unknown_blocks_and_reports_missing_and_cyclic_references() -> None:
-    payload = {"item": {
-        "itemId": "test-article",
-        "document": {
-            "chapterGroup": [{"id": "0", "title": "Overview", "widgets": [{"id": "widget"}]}],
-            "widgetCommonMap": {
-                "widget": {
-                    "type": "common",
-                    "tabDataMap": {
-                        "default": {"intro": {"description": "missing-doc"}, "content": "test-doc"},
-                    },
-                },
-            },
-            "documentMap": {
-                "test-doc": {
-                    "blockIds": ["box"],
-                    "blockMap": {
-                        "box": {
-                            "kind": "futureBox",
-                            "futureBox": {"look": "important", "childIds": ["box", "absent", "body"]},
-                        },
-                        "body": {
-                            "kind": "text",
-                            "text": {"inlineElements": [{"kind": "text", "text": {"text": "Line 1\nLine 2"}}]},
+    payload = {
+        "item": {
+            "itemId": "test-article",
+            "document": {
+                "chapterGroup": [{"id": "0", "title": "Overview", "widgets": [{"id": "widget"}]}],
+                "widgetCommonMap": {
+                    "widget": {
+                        "type": "common",
+                        "tabDataMap": {
+                            "default": {"intro": {"description": "missing-doc"}, "content": "test-doc"},
                         },
                     },
                 },
+                "documentMap": {
+                    "test-doc": {
+                        "blockIds": ["box"],
+                        "blockMap": {
+                            "box": {
+                                "kind": "futureBox",
+                                "futureBox": {"look": "important", "childIds": ["box", "absent", "body"]},
+                            },
+                            "body": {
+                                "kind": "text",
+                                "text": {
+                                    "inlineElements": [{"kind": "text", "text": {"text": "Line 1\nLine 2"}}]
+                                },
+                            },
+                        },
+                    },
+                },
             },
-        },
-    }}
+        }
+    }
     page = wiki_page(payload, _SOURCE)
     (issue_doc, issue_cycle, issue_block) = page.issues
     assert issue_doc.code == "wiki_document_missing"
@@ -136,7 +148,8 @@ def test_wiki_preserves_unknown_blocks_and_reports_missing_and_cyclic_references
 
 @pytest.mark.parametrize(("fixture", "kind"), [("char_banners", "character"), ("weapon_banners", "weapon")])
 def test_banners_preserve_display_metadata_and_regional_pool_windows(
-    fixture: str, kind: Literal["character", "weapon"],
+    fixture: str,
+    kind: Literal["character", "weapon"],
 ) -> None:
     result = banners(_captured(fixture), kind=kind, preferred=_SOURCE)
     first = result[0]

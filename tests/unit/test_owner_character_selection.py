@@ -91,15 +91,25 @@ async def test_owner_summary_keeps_owner_player_metadata(owner_client: EndfieldC
     records, player, language = owner_client.builds.characters.await_args.args
     assert records[0]["id"] == "owner-second"
     assert (player.skport_id, player.game_uid, player.name, language) == (
-        "owner-social", "owner-role", "Owner", "ko"
+        "owner-social",
+        "owner-role",
+        "Owner",
+        "ko",
     )
 
 
 @pytest.mark.parametrize(
     "selector",
-    [{}, {"char_id": "owner-first", "index": 0}, {"char_id": ""}, {"char_id": "owner-first", "operator_id": ""}],
+    [
+        {},
+        {"char_id": "owner-first", "index": 0},
+        {"char_id": ""},
+        {"char_id": "owner-first", "operator_id": ""},
+    ],
 )
-async def test_owner_selector_errors_precede_auth(owner_client: EndfieldClient, selector: dict[str, object]) -> None:
+async def test_owner_selector_errors_precede_auth(
+    owner_client: EndfieldClient, selector: dict[str, object]
+) -> None:
     with pytest.raises(ConfigError):
         await owner_client.owned_character(token="owner-token", raw=True, **selector)
     owner_client.raw.role_for.assert_not_awaited()

@@ -17,39 +17,61 @@ def _entry(item_id: str, count: int) -> dict[str, Any]:
 
 
 def test_material_sources_keep_the_list_order_and_inline_content() -> None:
-    page = wiki_page({"item": {
-        "itemId": "128",
-        "lang": "en",
-        "document": {
-            "chapterGroup": [{"title": "Item Source", "widgets": [{"id": "source", "title": "//Source"}]}],
-            "widgetCommonMap": {
-                "source": {
-                    "type": "common",
-                    "tabList": [{"tabId": "missing", "title": "Missing"}],
-                    "tabDataMap": {"default": {"content": "acquisition"}},
-                },
-            },
-            "documentMap": {
-                "acquisition": {"blockIds": ["list"], "blockMap": {
-                    "list": {"kind": "list", "list": {
-                        "id": "list",
-                        "kind": "unordered",
-                        "itemIds": ["gem", "site"],
-                        "itemMap": {
-                            "site": {"childIds": ["link"]},
-                            "gem": {"childIds": ["intro", "item"]},
+    page = wiki_page(
+        {
+            "item": {
+                "itemId": "128",
+                "lang": "en",
+                "document": {
+                    "chapterGroup": [
+                        {"title": "Item Source", "widgets": [{"id": "source", "title": "//Source"}]}
+                    ],
+                    "widgetCommonMap": {
+                        "source": {
+                            "type": "common",
+                            "tabList": [{"tabId": "missing", "title": "Missing"}],
+                            "tabDataMap": {"default": {"content": "acquisition"}},
                         },
-                    }},
-                    "link": _text({"kind": "link", "link": {"link": "https://wiki.skport.com", "text": "The Hub"}}),
-                    "intro": _text({
-                        "kind": "text", "text": {"text": "Rare Gathering Sites"},
-                        "bold": True, "color": "light_text_primary",
-                    }),
-                    "item": _text(_entry("130", 1)),
-                }},
-            },
+                    },
+                    "documentMap": {
+                        "acquisition": {
+                            "blockIds": ["list"],
+                            "blockMap": {
+                                "list": {
+                                    "kind": "list",
+                                    "list": {
+                                        "id": "list",
+                                        "kind": "unordered",
+                                        "itemIds": ["gem", "site"],
+                                        "itemMap": {
+                                            "site": {"childIds": ["link"]},
+                                            "gem": {"childIds": ["intro", "item"]},
+                                        },
+                                    },
+                                },
+                                "link": _text(
+                                    {
+                                        "kind": "link",
+                                        "link": {"link": "https://wiki.skport.com", "text": "The Hub"},
+                                    }
+                                ),
+                                "intro": _text(
+                                    {
+                                        "kind": "text",
+                                        "text": {"text": "Rare Gathering Sites"},
+                                        "bold": True,
+                                        "color": "light_text_primary",
+                                    }
+                                ),
+                                "item": _text(_entry("130", 1)),
+                            },
+                        },
+                    },
+                },
+            }
         },
-    }}, ImageSource.SKPORT)
+        ImageSource.SKPORT,
+    )
     material = wiki_material(page)
     (source,) = material.acquisition
     assert [entry.id for entry in source.entries] == ["missing", "default"]
@@ -81,34 +103,54 @@ def test_material_recipe_preserves_merged_requirement_and_keeps_inputs_and_outpu
             cells[cell_id] = {"childIds": [cell_id], "rowSpan": "2" if cell_id == "first_0" else "1"}
             run = {"kind": "text", "text": {"text": value}} if isinstance(value, str) else value
             blocks[cell_id] = _text(run)
-    blocks["recipe"] = {"kind": "table", "table": {
-        "rowIds": list(rows), "columnIds": ["0", "1", "2"], "cellMap": cells,
-        "rowHeader": True, "colHeader": False,
-    }}
-    page = wiki_page({"item": {
-        "itemId": "128",
-        "lang": "en",
-        "document": {
-            "chapterGroup": [{
-                "title": "Applicable Formulas", "widgets": [{"id": "seeds", "title": "//Seeds Extraction"}],
-            }],
-            "widgetCommonMap": {"seeds": {"type": "common", "tabDataMap": {"default": {"content": "formulas"}}}},
-            "documentMap": {"formulas": {"blockIds": ["recipe"], "blockMap": blocks}},
+    blocks["recipe"] = {
+        "kind": "table",
+        "table": {
+            "rowIds": list(rows),
+            "columnIds": ["0", "1", "2"],
+            "cellMap": cells,
+            "rowHeader": True,
+            "colHeader": False,
         },
-    }}, ImageSource.SKPORT)
+    }
+    page = wiki_page(
+        {
+            "item": {
+                "itemId": "128",
+                "lang": "en",
+                "document": {
+                    "chapterGroup": [
+                        {
+                            "title": "Applicable Formulas",
+                            "widgets": [{"id": "seeds", "title": "//Seeds Extraction"}],
+                        }
+                    ],
+                    "widgetCommonMap": {
+                        "seeds": {"type": "common", "tabDataMap": {"default": {"content": "formulas"}}}
+                    },
+                    "documentMap": {"formulas": {"blockIds": ["recipe"], "blockMap": blocks}},
+                },
+            }
+        },
+        ImageSource.SKPORT,
+    )
     material = wiki_material(page)
     assert not material.issues
     (table,) = material.recipe_sections[0].entries[0].blocks
     assert table.row_header is True and table.column_header is False
     assert table.row_ids == ["head", "first", "second"]
     origin = table.rows[1][0]
-    assert origin is not None and origin.row_id == "first" and origin.column_id == "0" and origin.row_span == 2
+    assert (
+        origin is not None and origin.row_id == "first" and origin.column_id == "0" and origin.row_span == 2
+    )
     assert table.rows[2][0] is None
     assert [recipe.requirement for recipe in material.recipes] == ["1", "1"]
     assert [recipe.row_id for recipe in material.recipes] == ["first", "second"]
     assert [[(entry.id, entry.count) for entry in recipe.inputs] for recipe in material.recipes] == [
-        [("128", 1)], [("130", 1)],
+        [("128", 1)],
+        [("130", 1)],
     ]
     assert [[(entry.id, entry.count) for entry in recipe.outputs] for recipe in material.recipes] == [
-        [("130", 3)], [("128", 1)],
+        [("130", 3)],
+        [("128", 1)],
     ]
