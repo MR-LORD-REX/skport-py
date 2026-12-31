@@ -158,7 +158,7 @@ def build_weapon(
             bonus = level - base
             if 0 <= bonus <= bonus_points.get(str(tag_id), 0):
                 base_level, bonus_level = base, bonus
-        term = (
+        canonical_term = (
             tables["gems"]["TermNums"].get(str(resolved.gem_terms[index][0]), {})
             if tables is not None and resolved is not None and index < len(resolved.gem_terms)
             else {}
@@ -176,7 +176,7 @@ def build_weapon(
                 description=description(str(entry.get("desc") or ""), entry.get("descParams")),
                 params=entry.get("descParams") or {},
                 effects=modifiers,
-                icon=image_links(entry.get("iconUrl"), term.get("TagIcon"), preferred),
+                icon=image_links(entry.get("iconUrl"), canonical_term.get("TagIcon"), preferred),
             )
         )
     base_attack = None
