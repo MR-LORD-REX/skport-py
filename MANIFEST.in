@@ -1,0 +1,5 @@
+# Let downstream packagers run the offline suite from the source archive.
+recursive-include tests *.py
+recursive-include tests/fixtures *.json README.md
+# Documentation tests execute examples from these Markdown files.
+recursive-include docs *.md
