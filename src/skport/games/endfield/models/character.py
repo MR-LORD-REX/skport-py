@@ -20,14 +20,30 @@ from skport.games.endfield.models.weapon import Weapon
 
 
 class BuildStatus(StrEnum):
-    """Whether canonical build information is complete or still partial."""
+    """Completeness of a normalized character build.
+
+    Check [CalculationState][skport.games.endfield.models.character.CalculationState] separately to determine
+    whether stats were requested.
+
+    Attributes:
+        COMPLETE: `complete` means canonical resolution succeeded and any requested stat calculation produced
+            a result.
+        PARTIAL: `partial` means the build lacks canonical resolution or a requested calculation. Inspect
+            `issues` for details.
+    """
 
     COMPLETE = "complete"
     PARTIAL = "partial"
 
 
 class CalculationState(StrEnum):
-    """Differentiate omitted calculation from a missing canonical dependency."""
+    """Status of the optional static calculation for a character build.
+
+    Attributes:
+        CALCULATED: `calculated` requires an accompanying stat block.
+        UNAVAILABLE: `unavailable` indicates that a requested calculation could not produce stats.
+        NOT_REQUESTED: `not_requested` indicates that calculation was disabled or no request was recorded.
+    """
 
     CALCULATED = "calculated"
     UNAVAILABLE = "unavailable"
@@ -35,7 +51,26 @@ class CalculationState(StrEnum):
 
 
 class CharacterSummary(OutputModel):
-    """The identity, artwork and progression required by profile/roster tiles."""
+    """Identity, progression and display metadata shared by character builds.
+
+    These fields are inherited by [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]. The
+    available operator data can still support a roster view when canonical game data is unavailable.
+
+    Attributes:
+        identity: SKPORT character ID and any resolved Enka template and display IDs.
+        name: Localized character name from the game record.
+        level: Current character level, at least 1.
+        max_level: Positive level cap, defaulting to 90. It does not constrain `level`.
+        evolution: Current evolution phase from `evolvePhase`.
+        potential: Unlocked potential level.
+        rarity: Numeric suffix of the rarity key, or zero when unrecognized.
+        element: Element key, localized label and available artwork.
+        profession: Profession key, localized label and available artwork.
+        weapon_type: Weapon class the operator uses.
+        images: Independent avatar, portrait, half-body and splash artwork.
+        showcase_index: Optional nonnegative showcase position. The build parser leaves it unset. Use the
+            card's `showcase_ids` for configured order.
+    """
 
     identity: CharacterIdentity
     name: str = ""
@@ -52,7 +87,33 @@ class CharacterSummary(OutputModel):
 
 
 class CharacterBuild(CharacterSummary):
-    """Expose renderable SKPORT information and optional canonical calculation."""
+    """A character's loadout and optional calculated stats.
+
+    The character methods and player cards return builds with the progression and artwork fields of
+    [CharacterSummary][skport.games.endfield.models.character.CharacterSummary]. A `complete` build can have
+    `stats=None` when calculation was disabled. Check `calculation_state` and `issues` before displaying a
+    stat sheet.
+
+    Attributes:
+        owner: Player and role associated with the build, if supplied.
+        stats: Calculated [StatBlock][skport.games.endfield.models.stats.StatBlock], or `None` when skipped or
+            unavailable.
+        skills: Character skills with levels and descriptions in source order.
+        talents: Talent nodes, unlock evidence and potential tiers.
+        equipment: Equipped pieces. Each occupied slot occurs at most once.
+        equipment_sets: Sets represented by equipped pieces, including inactive sets.
+        weapon: Equipped weapon and any attached essence, or `None` when absent.
+        tactical_item: Tactical item metadata, when the source provides a definition.
+        set_effects: Static modifiers collected from active equipment sets.
+        asset_revision: Revision of the Enka snapshot used during assembly, if available.
+        locale: Language code used for the build's localized data.
+        status: [BuildStatus][skport.games.endfield.models.character.BuildStatus] describing canonical
+            resolution and any requested calculation.
+        calculation_state: Whether stats were calculated, unavailable or skipped.
+        issues: Details of missing assets, mapping problems or canonical aliases.
+        source_fields: Remaining source attributes after excluding character metadata, weapon, gear and
+            tactical item objects.
+    """
 
     owner: PlayerIdentity | None = None
     stats: StatBlock | None = None
@@ -72,7 +133,15 @@ class CharacterBuild(CharacterSummary):
 
     @model_validator(mode="after")
     def validate_equipment_slots(self) -> CharacterBuild:
-        """Reject duplicate positions without requiring four equipped pieces."""
+        """Check consistency after validating the build fields.
+
+        Returns:
+            The validated [CharacterBuild][skport.games.endfield.models.character.CharacterBuild].
+            Empty gear slots are allowed.
+
+        Raises:
+            ValueError: Two equipped pieces share a slot or a calculated build lacks a stat block.
+        """
         slots = [piece.slot for piece in self.equipment]
         if len(slots) != len(set(slots)):
             raise ValueError("each equipment slot can contain only one piece")

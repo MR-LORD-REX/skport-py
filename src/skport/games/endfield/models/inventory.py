@@ -11,14 +11,35 @@ from skport.games.endfield.models.item import ItemSummary
 
 
 class InventoryMetadataSource(OutputModel):
-    """The response and language that supplied a display field or wiki crosswalk."""
+    """Identify the response that supplied one inventory field.
+
+    A name, icon and wiki article ID on the same entry may have different sources or languages.
+
+    Attributes:
+        source: `inventory` for a direct value, `owner_card` for a same-role card, or `wiki_catalog` or
+            `wiki_batch` for a matched article.
+        locale: Language associated with the source, if known.
+    """
 
     source: Literal["inventory", "owner_card", "wiki_catalog", "wiki_batch"]
     locale: str | None = None
 
 
 class InventoryEntry(ItemSummary):
-    """An inventory item with independent ownership and quantity evidence."""
+    """One inventory item with separate ownership, quantity and metadata evidence.
+
+    Inherits [ItemSummary][skport.games.endfield.models.item.ItemSummary]. During parsing an explicit
+    ownership flag takes precedence. If only a count is available the parser treats a positive count as owned.
+    Enrichment can fill display fields independently.
+
+    Attributes:
+        owned: Ownership flag, inferred from count if needed, or `None` when unknown.
+        count: Nonnegative `ownedCount`, or `None` when no quantity was reported.
+        wiki_item_id: Associated wiki article ID, if supplied or identified by enrichment.
+        wiki_item_source: Source of the article ID when known.
+        name_source: Source of the display name, if present.
+        icon_source: Source of the populated icon, if present.
+    """
 
     owned: bool | None = None
     count: int | None = Field(default=None, ge=0)
@@ -29,7 +50,15 @@ class InventoryEntry(ItemSummary):
 
 
 class InventorySkill(OutputModel):
-    """An observed inventory skill form and its progression."""
+    """One reported skill or form in an operator's inventory record.
+
+    The source skill map can have a key distinct from its embedded `skillId`.
+
+    Attributes:
+        id: Skill ID, falling back to the source map key.
+        level: Required nonnegative skill level from the inventory.
+        form: Service's `skillFormType` value, empty when omitted.
+    """
 
     id: str
     level: int = Field(ge=0)
@@ -37,7 +66,19 @@ class InventorySkill(OutputModel):
 
 
 class InventoryOperator(InventoryEntry):
-    """An operator and the progression observed in the owner's inventory."""
+    """An operator entry in the owner's inventory.
+
+    Inherits ownership, quantity, wiki associations and display metadata from
+    [InventoryEntry][skport.games.endfield.models.inventory.InventoryEntry]. Progression comes from the
+    inventory response.
+
+    Attributes:
+        level: Observed operator level, if reported.
+        evolution: Observed evolution phase, if reported.
+        potential: Observed potential level, if reported.
+        gender: Gender identifier on the operator entry, empty if absent.
+        skills: Skill records indexed by their original `userSkills` keys.
+    """
 
     level: int | None = Field(default=None, ge=0)
     evolution: int | None = Field(default=None, ge=0)
@@ -47,7 +88,24 @@ class InventoryOperator(InventoryEntry):
 
 
 class Inventory(OutputModel):
-    """Owner-scoped inventory with separate category maps."""
+    """Token owner's inventory from `EndfieldClient.inventory()` in typed mode.
+
+    Each collection is keyed by a game ID within that family. With `enrich=True` the client attempts to fill
+    missing display data using the selected role's card and matching wiki articles.
+
+    Attributes:
+        game_uid: Endfield role ID as a string, empty when omitted.
+        server_id: Server paired with the game role.
+        game_level: Account level reported by the inventory service, if available.
+        gender: Gender identifier on the game record, empty when omitted.
+        operators: Operator IDs mapped to
+            [InventoryOperator][skport.games.endfield.models.inventory.InventoryOperator] records with
+            progression.
+        weapons: Weapon IDs mapped to ownership records.
+        equipment: Equipment IDs mapped to ownership records.
+        tactical_items: Tactical item IDs mapped to ownership records.
+        issues: Lookup failures, identity conflicts or ambiguous matches encountered during enrichment.
+    """
 
     game_uid: str = ""
     server_id: str = ""

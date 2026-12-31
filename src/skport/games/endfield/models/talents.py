@@ -10,7 +10,23 @@ from skport.games.endfield.models.stats import StatModifier
 
 
 class TalentNode(OutputModel):
-    """One canonical talent node and its observed unlock state."""
+    """A character talent entry and its current unlock state.
+
+    The parser recognizes earlier tiers of the same named combat or base progression. Attribute nodes require
+    an explicit unlock ID.
+
+    Attributes:
+        id: SKPORT talent node ID matched against the unlock state.
+        name: Localized talent name.
+        kind: Node family. The parser uses `attribute`, `combat` or `base`.
+        icon: Normal talent artwork, including canonical imagery when available.
+        locked_icon: Alternative artwork supplied for the locked state.
+        level: Current tier when active, zero for a locked node.
+        max_level: Canonical tier of the node, defaulting to 1.
+        unlocked: Whether the parser recognized a direct or inferred unlock.
+        description: Display text with available parameters applied.
+        effects: Canonical attribute modifiers associated with this node.
+    """
 
     id: str
     name: str = ""
@@ -25,7 +41,17 @@ class TalentNode(OutputModel):
 
 
 class Potential(OutputModel):
-    """One potential tier with all of its independent modifiers."""
+    """One potential tier in a character's talent tree.
+
+    Tiers can appear before they unlock. Inspect `unlocked` when displaying active effects.
+
+    Attributes:
+        level: Potential tier number. The character parser enumerates tiers starting at 1.
+        name: Tier label, such as `Potential 1`.
+        description: Additional description when provided, empty by default.
+        unlocked: Whether the character's observed potential reaches this tier.
+        effects: Static modifiers declared for this tier, which can affect multiple stats.
+    """
 
     level: int = Field(ge=0)
     name: str = ""
@@ -35,7 +61,17 @@ class Potential(OutputModel):
 
 
 class TalentTree(OutputModel):
-    """Keep nodes, potentials and original unlocked IDs available to renderers."""
+    """Talent and potential progression in a character build.
+
+    The computed counts and progress cover talent nodes only. Pydantic includes these three computed values in
+    model dumps.
+
+    Attributes:
+        nodes: Attribute, combat and base talent entries.
+        potentials: Potential tiers with their independent unlock flags and effects.
+        unlocked_node_ids: Unique IDs reported by the source's attribute and latest-tier lists, sorted by the
+            parser.
+    """
 
     nodes: list[TalentNode] = Field(default_factory=list)
     potentials: list[Potential] = Field(default_factory=list)
@@ -44,14 +80,17 @@ class TalentTree(OutputModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def unlocked_count(self) -> int:
+        """Count nodes marked unlocked or listed by ID in `unlocked_node_ids`."""
         return sum(node.unlocked or node.id in self.unlocked_node_ids for node in self.nodes)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def total_count(self) -> int:
+        """Return the number of talent nodes, excluding potential tiers."""
         return len(self.nodes)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def progress(self) -> float:
+        """Return the unlocked fraction of all talent nodes, or `0.0` when the tree has none."""
         return self.unlocked_count / self.total_count if self.total_count else 0.0

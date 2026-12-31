@@ -1,4 +1,9 @@
-"""Public normalized Endfield models for renderers and application clients."""
+"""Normalized Pydantic models for Endfield clients and renderers.
+
+Import public result types from this package or their defining modules. For example,
+`from skport.games.endfield.models import PlayerCard` imports the model used for a typed card response.
+Use `model_dump(mode="json")` to prepare a JSON-compatible mapping, including any computed fields.
+"""
 
 from skport.games.endfield.models.attendance import (
     AttendanceAwardRef,
