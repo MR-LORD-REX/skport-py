@@ -5,6 +5,7 @@ import json
 import os
 
 from skport import SkportAPI, SkportClient
+from skport.games.endfield.models import CharacterBuild
 
 
 async def main() -> None:
@@ -16,7 +17,11 @@ async def main() -> None:
         await api.warm()
         async with SkportClient(api=api) as client:
             characters = await client.endfield.characters(skport_id=skport_id, role_id=game_uid)
-            print(json.dumps([{"id": char.identity.skport_id, "name": char.name} for char in characters]))
+            roster = []
+            for character in characters:
+                assert isinstance(character, CharacterBuild)
+                roster.append({"id": character.identity.skport_id, "name": character.name})
+            print(json.dumps(roster))
 
 
 if __name__ == "__main__":
