@@ -22,19 +22,42 @@ from skport.errors import AssetError, NetworkError
 from skport.transport import RetryPolicy, Transport, retry_after_seconds
 
 OFFICIAL_RAW_BASE = "https://raw.githubusercontent.com/EnkaNetwork/API-docs"
+"""Base URL for the raw files in Enka's API documentation repository."""
+
 OFFICIAL_API_BASE = "https://api.github.com/repos/EnkaNetwork/API-docs"
+"""GitHub API base URL for resolving Enka commits and source trees."""
 
 
 @dataclass(frozen=True, slots=True)
 class SourceSnapshot:
-    """Validated canonical data plus original bytes for durable installation."""
+    """Keep validated source data and the bytes needed to install it.
+
+    [EnkaSource.fetch][skport.assets.source.EnkaSource.fetch] returns this
+    bundle before the asset manager commits it to the local cache.
+
+    Attributes:
+        snapshot: [AssetSnapshot][skport.assets.manifest.AssetSnapshot] of
+            decoded tables from one revision.
+        files: Verified JSON bytes keyed by store table name.
+    """
 
     snapshot: AssetSnapshot
     files: dict[str, bytes]
 
 
 class EnkaSource:
-    """Fetch official store files through the SDK's shared HTTP transport."""
+    """Resolve and fetch a coherent Endfield data snapshot from Enka.
+
+    Resolve a ref to a full commit, then fetch and validate its store files.
+    The source performs asynchronous GETs. Disk installation belongs to
+    [AssetManager][skport.assets.store.AssetManager].
+
+    Attributes:
+        transport (Transport): Caller-owned HTTP transport shared by asset requests.
+        raw_base (str): Base URL for store files, without a trailing slash.
+        api_base (str): Base URL for commit and tree lookups, without a trailing slash.
+        retry (RetryPolicy): Policy for network failures and selected transient HTTP statuses.
+    """
 
     def __init__(
         self,
@@ -45,6 +68,21 @@ class EnkaSource:
         retry: RetryPolicy | None = None,
         concurrency: int = 5,
     ) -> None:
+        """Configure an asset source without performing network I/O.
+
+        Args:
+            transport: Shared [Transport][skport.transport.session.Transport].
+            raw_base: Raw file URL prefix. Defaults to Enka's GitHub repository.
+            api_base: Repository API prefix for commit and tree metadata.
+                Defaults to Enka's repository on the GitHub API.
+            retry: Optional [RetryPolicy][skport.transport.retry.RetryPolicy].
+                Defaults to a newly constructed policy.
+            concurrency: Positive maximum number of active HTTP requests,
+                five by default.
+
+        Raises:
+            AssetError: The concurrency limit is below one.
+        """
         if concurrency < 1:
             raise AssetError("asset download concurrency must be positive")
         self.transport = transport
@@ -85,7 +123,20 @@ class EnkaSource:
         raise AssertionError("unreachable asset request state")
 
     async def resolve(self, ref: str = "master") -> str:
-        """Resolve a branch once; a supplied full commit needs no branch lookup."""
+        """Resolve a source ref to an immutable commit ID.
+
+        Args:
+            ref: Nonblank branch name or full commit ID. Defaults to
+                `"master"`. A full ID skips the network lookup.
+
+        Returns:
+            A lowercase 40-character hexadecimal commit ID.
+
+        Raises:
+            AssetError: The ref is blank, the lookup failed or the returned
+                commit is malformed.
+            ConfigError: The shared HTTP transport is closed.
+        """
         if COMMIT_PATTERN.fullmatch(ref.lower()):
             return ref.lower()
         if not ref.strip():
@@ -97,7 +148,26 @@ class EnkaSource:
         return revision
 
     async def fetch(self, revision: str, previous_files: dict[str, bytes] | None = None) -> SourceSnapshot:
-        """Fetch one commit, verifying each original file against its Git blob."""
+        """Fetch and validate all required tables for a single commit.
+
+        Compare files against the repository tree and reuse matching bytes.
+        Download missing or changed files concurrently, then validate their
+        decoded contents together. No files are installed by this method.
+
+        Args:
+            revision: Full lowercase commit ID from `resolve()`.
+            previous_files: Optional mapping from table names to previously
+                acquired file bytes for reuse when the Git blob ID matches.
+
+        Returns:
+            A [SourceSnapshot][skport.assets.source.SourceSnapshot] containing
+            both decoded tables and the verified files for installation.
+
+        Raises:
+            AssetError: The revision, tree, file size, integrity, JSON or
+                expected table structure is invalid, or an HTTP fetch failed.
+            ConfigError: The shared HTTP transport is closed.
+        """
         if not COMMIT_PATTERN.fullmatch(revision):
             raise AssetError("canonical assets require a full immutable commit")
         tree = parse_json(
@@ -147,7 +217,15 @@ class EnkaSource:
 
 
 def file_hashes(files: dict[str, bytes]) -> dict[str, dict[str, Any]]:
-    """Build durable content metadata from exact source bytes."""
+    """Build the per-file metadata written to a snapshot manifest.
+
+    Args:
+        files: Mapping of table names to exact source bytes.
+
+    Returns:
+        A dictionary keyed by table name. Each value contains the hexadecimal
+        `sha256` digest and the file's `size` in bytes.
+    """
     return {
         name: {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
         for name, payload in files.items()

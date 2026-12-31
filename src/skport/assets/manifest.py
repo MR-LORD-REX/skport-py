@@ -24,17 +24,38 @@ STORE_TABLES = (
     "namecards",
     "medals",
 )
+"""Names of the ten JSON tables required for a complete Endfield snapshot."""
+
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+"""Full lowercase, 40-digit hexadecimal Git commit identifier pattern."""
+
 MAX_ASSET_BYTES = 8 * 1024 * 1024
+"""Maximum accepted byte count for an individual source or cached table (8 MiB)."""
 
 
 def utc_timestamp() -> str:
-    """Return an unambiguous acquisition timestamp for snapshot provenance."""
+    """Record the current time for a newly acquired snapshot.
+
+    Returns:
+        An ISO 8601 timestamp string with the UTC offset.
+    """
     return datetime.now(UTC).isoformat()
 
 
 def parse_json(payload: bytes | str, label: str) -> dict[str, Any]:
-    """Reject duplicate keys, non-finite numbers, and non-object asset roots."""
+    """Decode a JSON object and check nested data for invalid asset values.
+
+    Args:
+        payload: JSON text or UTF-8 bytes, optionally with a byte-order mark.
+        label: Table or manifest name to identify the source in error messages.
+
+    Returns:
+        A dictionary retaining the original keys and nested JSON values.
+
+    Raises:
+        AssetError: Decoding failed, the root is not an object, or the
+            input has duplicate keys or non-finite numbers.
+    """
 
     def pairs(entries: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
@@ -67,7 +88,19 @@ def parse_json(payload: bytes | str, label: str) -> dict[str, Any]:
 
 
 def validate_tables(tables: dict[str, dict[str, Any]]) -> None:
-    """Check the original store boundaries needed by identity and calculation."""
+    """Check that a snapshot has the expected tables and cross-references.
+
+    Checks include the English localization fallback, equipment sets, weapon
+    level curves and referenced skills. Validation reads the tables in place.
+
+    Args:
+        tables: Decoded Enka store objects keyed by the names in `STORE_TABLES`.
+
+    Raises:
+        AssetError: A required table, section, object or checked reference
+            is invalid or missing, or the set contains extra tables.
+        TypeError: A weapon's supplied `SkillList` cannot be iterated.
+    """
     if set(tables) != set(STORE_TABLES):
         raise AssetError("asset snapshot does not contain all Endfield store tables")
     required = {
@@ -109,32 +142,81 @@ def validate_tables(tables: dict[str, dict[str, Any]]) -> None:
 
 
 def git_blob_sha(payload: bytes) -> str:
-    """Calculate the Git blob identity used by the official source tree."""
+    """Calculate a Git blob ID for comparison with a source tree entry.
+
+    Args:
+        payload: Original file bytes, including any trailing newline.
+
+    Returns:
+        The lowercase hexadecimal Git blob identifier for the file.
+    """
     return hashlib.sha1(f"blob {len(payload)}\0".encode("ascii") + payload).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
 class AssetSnapshot:
-    """A coherent official commit and its unmodified decoded store tables."""
+    """Group the decoded Endfield tables from one Enka source revision.
+
+    The asset manager shares this frozen dataclass between builds. Its
+    nested dictionaries are mutable, so treat returned tables as read-only.
+
+    Attributes:
+        revision: Full source commit ID used for every table in the snapshot.
+        tables: Decoded JSON dictionaries keyed by store table name.
+        fetched_at: ISO 8601 UTC timestamp recorded on acquisition and
+            preserved when the snapshot is loaded from disk.
+    """
 
     revision: str
     tables: dict[str, dict[str, Any]]
     fetched_at: str
 
     def table(self, name: str) -> dict[str, Any]:
-        """Return a canonical table or a typed error for an unknown table name."""
+        """Look up a store table by name, also available via indexing.
+
+        Args:
+            name: Case-sensitive table name such as `"avatars"` or `"locs"`.
+
+        Returns:
+            The shared table dictionary, without copying its contents.
+
+        Raises:
+            AssetError: The snapshot has no table under that name.
+        """
         try:
             return self.tables[name]
         except KeyError as exc:
             raise AssetError(f"unknown canonical asset table: {name}") from exc
 
     def __getitem__(self, name: str) -> dict[str, Any]:
+        """Access a store table using `snapshot[name]`.
+
+        Args:
+            name: Case-sensitive store table name.
+
+        Returns:
+            The same shared dictionary as [table][skport.assets.manifest.AssetSnapshot.table].
+
+        Raises:
+            AssetError: The snapshot lacks the requested table.
+        """
         return self.table(name)
 
 
 @dataclass(frozen=True, slots=True)
 class AssetUpdate:
-    """The installed snapshot and whether its source commit changed."""
+    """Describe the outcome of a successful asset update.
+
+    Returned by [AssetManager.update][skport.assets.store.AssetManager.update]
+    and [SkportClient.update_assets][skport.client.SkportClient.update_assets].
+
+    Attributes:
+        snapshot: Installed [AssetSnapshot][skport.assets.manifest.AssetSnapshot].
+        changed: `True` for the first installation or a different source
+            commit. An unchanged revision reuses the current snapshot.
+        previous_revision: Previously installed commit ID, or `None` when
+            no valid previous snapshot was available.
+    """
 
     snapshot: AssetSnapshot
     changed: bool
@@ -142,5 +224,9 @@ class AssetUpdate:
 
     @property
     def revision(self) -> str:
-        """The immutable official commit used by the installed snapshot."""
+        """Read the installed snapshot's revision.
+
+        Returns:
+            The commit ID string stored in `snapshot.revision`.
+        """
         return self.snapshot.revision

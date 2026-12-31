@@ -1,3 +1,10 @@
+"""Asynchronous SKPORT clients, configuration types and public exceptions.
+
+Start with [SkportClient][skport.client.SkportClient] for typed game data.
+Use [SkportAPI][skport.api.raw.SkportAPI] for raw account and community
+responses or to share request resources across clients.
+"""
+
 from skport._version import __version__
 from skport.api import SkportAPI
 from skport.auth import Credential, TokenPool

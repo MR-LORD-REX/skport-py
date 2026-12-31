@@ -33,14 +33,36 @@ _DIRECTORY_PATTERN = re.compile(r"^[0-9a-f]{40}-[0-9a-f]{8}$")
 
 
 def default_asset_path() -> Path:
-    """Choose a user-writable cache without touching the installed package."""
-    cwd=Path.cwd()
-    assets_path= cwd / ".sk_assets"
-    os.makedirs(assets_path,exist_ok=True)
+    """Create the default snapshot cache under the current working directory.
+
+    Returns:
+        The absolute path `Path.cwd() / ".sk_assets"`. An existing directory
+        is reused.
+
+    Raises:
+        OSError: The working directory cannot be determined or the cache
+            directory cannot be created.
+    """
+    cwd = Path.cwd()
+    assets_path = cwd / ".sk_assets"
+    os.makedirs(assets_path, exist_ok=True)
     return assets_path
 
+
 class AssetManager:
-    """Share one coherent asset snapshot across games and locale views."""
+    """Load, validate and update a shared local cache of Endfield tables.
+
+    [SkportClient][skport.client.SkportClient] normally creates one manager
+    on first use. Await `ensure()` to obtain the active snapshot or `update()`
+    to check the selected source ref. A manager created directly needs to be
+    closed before its transport.
+
+    Attributes:
+        config (ClientConfig): Settings for offline access, refreshes and source revision.
+        transport (Transport): Borrowed HTTP transport, left open by `close()`.
+        path (Path): Cache root containing the active pointer and snapshot directories.
+        source (EnkaSource): Data source for online updates.
+    """
 
     def __init__(
         self,
@@ -50,6 +72,21 @@ class AssetManager:
         *,
         source: EnkaSource | None = None,
     ) -> None:
+        """Choose the source and cache location without downloading tables.
+
+        Args:
+            config: [ClientConfig][skport.config.ClientConfig] supplying
+                the asset and retry settings.
+            transport: Caller-owned transport for the default asset source.
+            cache_dir: Optional cache root overriding `config.assets_dir`.
+                If neither is set, [default_asset_path][skport.assets.store.default_asset_path]
+                creates `.sk_assets` in the working directory.
+            source: Optional existing source. The default source uses the
+                shared transport and the configured retry settings.
+
+        Raises:
+            OSError: The default cache directory cannot be created.
+        """
         self.config = config
         self.transport = transport
         configured = getattr(config, "assets_dir", None)
@@ -67,7 +104,12 @@ class AssetManager:
 
     @property
     def current(self) -> AssetSnapshot | None:
-        """The already loaded snapshot, without performing implicit I/O."""
+        """Inspect the in-memory snapshot without disk or network access.
+
+        Returns:
+            The active [AssetSnapshot][skport.assets.manifest.AssetSnapshot]
+            or `None` if no snapshot has been loaded by this manager.
+        """
         return self._current
 
     def _assert_open(self) -> None:
@@ -75,7 +117,24 @@ class AssetManager:
             raise AssetError("asset manager is closed")
 
     async def ensure(self) -> AssetSnapshot:
-        """Load once, coalescing callers and surviving failed refresh with a cache."""
+        """Load the active snapshot, downloading missing tables when allowed.
+
+        A snapshot already in memory is returned immediately. Otherwise the
+        manager validates the local cache. Online mode downloads an initial
+        snapshot if needed. With `assets_auto_update=True` it also attempts
+        an initial refresh of a cached snapshot, retaining the cached one if
+        that refresh raises `AssetError`. Concurrent callers share the load
+        and cancelling one waiter leaves the shared operation running.
+
+        Returns:
+            A validated [AssetSnapshot][skport.assets.manifest.AssetSnapshot]
+            shared by subsequent calls.
+
+        Raises:
+            AssetError: The manager is closed or no usable snapshot is available
+                from the permitted sources.
+            ConfigError: An online load requires a transport that is closed.
+        """
         self._assert_open()
         if self._current is not None:
             return self._current
@@ -104,7 +163,23 @@ class AssetManager:
             return self._current
 
     async def update(self) -> AssetUpdate:
-        """Install the newest verified snapshot; preserve the prior one on failure."""
+        """Resolve the configured source and install any changed revision.
+
+        An explicit update works independently of `assets_auto_update`.
+        Equal revisions reuse the current snapshot. For a changed revision,
+        the manager verifies files and atomically replaces the cache pointer.
+        Concurrent updates share one task.
+
+        Returns:
+            An [AssetUpdate][skport.assets.manifest.AssetUpdate] describing
+            the installed snapshot and whether the revision changed.
+
+        Raises:
+            AssetError: The manager is closed, updates are disabled by
+                `assets_offline`, or a download, validation or installation
+                failed. A valid previous snapshot is retained on update failure.
+            ConfigError: The shared HTTP transport is closed.
+        """
         self._assert_open()
         if getattr(self.config, "assets_offline", False):
             raise AssetError("asset updates are disabled in offline mode")
@@ -236,7 +311,12 @@ class AssetManager:
             task.exception()
 
     async def close(self) -> None:
-        """Cancel unfinished asset producers before shared transport shutdown."""
+        """Cancel and drain pending loads and updates before transport shutdown.
+
+        An atomic disk installation already underway is allowed to finish.
+        The cache stays on disk and the caller's transport remains open.
+        Subsequent calls await the same shutdown operation.
+        """
         if self._close_task is None:
             self._closed = True
             self._close_task = asyncio.create_task(self._drain())

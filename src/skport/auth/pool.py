@@ -1,3 +1,5 @@
+"""Per-account authentication, concurrent request limits and public account selection."""
+
 from __future__ import annotations
 
 import asyncio
@@ -19,7 +21,28 @@ _log = get_logger("pool")
 
 @dataclass(slots=True)
 class PoolUnit:
-    """One account's credential, concurrency gate, and health state."""
+    """Track login state, concurrency and cooldowns for one account.
+
+    [TokenPool][skport.auth.pool.TokenPool] creates one unit per distinct
+    token. Use its lease context to access the unit for a request.
+
+    Attributes:
+        token: Sensitive account token, omitted from the representation.
+        concurrency: Number of simultaneous leases allowed, initially one.
+        credential: Current [Credential][skport.auth.credential.Credential],
+            or `None` before login or after pool shutdown.
+        gate: Semaphore initialized from `concurrency` when the unit is created.
+        auth_lock: Lock serializing credential creation and renewal.
+        failures: Count of cooldowns recorded since the last reset.
+        cooldown_until: Monotonic deadline in seconds, initially zero.
+        last_used: Monotonic timestamp in seconds recorded after account use,
+            initially zero. Used to calculate the pacing delay.
+        last_error: Class name of a recorded preparation error, or `None`
+            if no such failure is retained.
+
+    Raises:
+        ValueError: A negative concurrency cannot initialize a semaphore.
+    """
 
     token: str = field(repr=False)
     concurrency: int = 1
@@ -32,30 +55,57 @@ class PoolUnit:
     last_error: str | None = None
 
     def __post_init__(self) -> None:
+        """Create the per-account lease semaphore and credential lock."""
         self.gate = asyncio.Semaphore(self.concurrency)
         self.auth_lock = asyncio.Lock()
 
     @property
     def fingerprint(self) -> str:
-        """Non-secret identifier suitable for logs and request exclusions."""
+        """Identify this account without exposing the token in diagnostics.
+
+        Returns:
+            A 16-character hexadecimal string computed from the current
+            token. The pool accepts it in a public lease's exclusion set.
+        """
         return fingerprint(self.token)
 
     @property
     def ready(self) -> bool:
-        """Whether this account can be selected after its cooldown."""
+        """Check the cooldown clock for this account.
+
+        Returns:
+            `True` if the deadline has passed, even if login is still
+            required or all the unit's lease slots are occupied.
+        """
         return time.monotonic() >= self.cooldown_until
 
     def cooldown(self, seconds: float) -> None:
-        """Temporarily remove an account from public rotation."""
+        """Record a failure and defer new leases for this account.
+
+        Args:
+            seconds: Delay from now until the unit becomes eligible again.
+                Negative values are clamped to zero. Each call increments
+                `failures` and replaces the previous deadline.
+        """
         self.failures += 1
         self.cooldown_until = time.monotonic() + max(0.0, seconds)
 
 
 class TokenPool:
-    """Reuse credentials fairly, with an outbound gate for each account.
+    """Reuse credentials and bound concurrent requests for each account.
 
-    Explicit owner tokens outside the public pool receive separate retained
-    units. They are never selected to inspect another user's public profile.
+    Public leases rotate through eligible accounts, preferring free slots.
+    An explicit owner token always selects that same account. New owner
+    accounts are retained separately and stay out of public rotation.
+    Await `close()` after the last lease when managing a pool directly.
+
+    Attributes:
+        config (ClientConfig): Account concurrency, pacing, cooldown and renewal settings.
+        flow (AuthFlow): Shared service for logins and renewals.
+        store (CredentialStore | None): Optional persistence across runs,
+            or `None` for in-memory state.
+        units (list[PoolUnit]): Public accounts in first occurrence order.
+            Inspect this list without changing its members.
     """
 
     def __init__(
@@ -65,6 +115,20 @@ class TokenPool:
         flow: AuthFlow,
         store: CredentialStore | None = None,
     ) -> None:
+        """Prepare the public rotation without starting network requests.
+
+        Args:
+            tokens: Nonempty list of public viewer account tokens. Tokens are
+                trimmed and deduplicated while preserving their initial order.
+            config: Validated account and optional persistence settings.
+            flow: Authentication service. Its transport remains caller-owned.
+            store: Optional credential store overriding `config.login_store`.
+                If only a directory is configured the pool creates its own
+                store using the deployment name as its namespace.
+
+        Raises:
+            ConfigError: The list is empty or a token is blank or invalid.
+        """
         normalized = list(dict.fromkeys(self._token(token) for token in tokens))
         if not normalized:
             raise ConfigError("at least one public account token is required")
@@ -91,15 +155,34 @@ class TokenPool:
             raise ConfigError("token pool is closed")
 
     def __len__(self) -> int:
+        """Count the distinct accounts in public rotation."""
         return len(self.units)
 
     @property
     def warm(self) -> bool:
-        """Whether all public accounts have credentials and are eligible."""
+        """Check the readiness of the entire public rotation without I/O.
+
+        Returns:
+            `True` if there is at least one public unit and every public
+            unit has a credential and is outside cooldown. A successful
+            `warm_all()` can leave this false when only some accounts warmed.
+        """
         return bool(self.units) and all(unit.credential is not None and unit.ready for unit in self.units)
 
     def unit_for(self, token: str) -> PoolUnit:
-        """Find or retain an explicit owner unit without adding it to rotation."""
+        """Find or create the unit for an explicit account without logging in.
+
+        Args:
+            token: Nonblank owner account token. Surrounding whitespace is stripped.
+
+        Returns:
+            The existing [PoolUnit][skport.auth.pool.PoolUnit] for that
+            token or a retained owner-only unit. A public token reuses its
+            public unit and concurrency limit.
+
+        Raises:
+            ConfigError: The pool is closing or closed, or the token is invalid.
+        """
         self._assert_open()
         normalized = self._token(token)
         if normalized not in self._by_token:
@@ -107,7 +190,19 @@ class TokenPool:
         return self._by_token[normalized]
 
     async def warm_all(self) -> list[PoolUnit]:
-        """Warm public accounts concurrently, tolerating individual failures."""
+        """Prepare all public accounts concurrently under their lease limits.
+
+        Credentials are loaded or obtained as needed and renewed when due.
+        Individual SDK errors are logged by type and account fingerprint.
+
+        Returns:
+            A nonempty list of successfully prepared
+            [PoolUnit][skport.auth.pool.PoolUnit] objects in public list order.
+
+        Raises:
+            ConfigError: The pool is closing or closed when warming starts.
+            PoolExhausted: Every public unit failed or was cooling down.
+        """
         self._assert_open()
         units = tuple(self.units)
         results = await asyncio.gather(*(self._warm_one(unit) for unit in units), return_exceptions=True)
@@ -139,7 +234,23 @@ class TokenPool:
                 unit.last_used = time.monotonic()
 
     async def credential_for(self, token: str) -> Credential:
-        """Return an owner's credential after serialized authentication."""
+        """Prepare an owner credential and release the lease before returning.
+
+        Args:
+            token: Owner account token. The account need not belong to the
+                public rotation.
+
+        Returns:
+            The unit's shared [Credential][skport.auth.credential.Credential].
+            It can change during subsequent renewals or shutdown. Use
+            `lease()` to hold an account slot throughout an operation.
+
+        Raises:
+            ConfigError: The token is invalid, the pool is closed or saving failed.
+            PoolExhausted: The selected account is cooling down.
+            AuthError: The account login was rejected.
+            SkportError: Another authentication or transport error occurred.
+        """
         async with self.lease(token=token) as unit:
             assert unit.credential is not None
             return unit.credential
@@ -189,11 +300,27 @@ class TokenPool:
             await self.renew(unit, credential.generation)
 
     async def renew(self, unit: PoolUnit, generation: int) -> Credential:
-        """Renew under the auth lock while the caller holds the outbound gate.
+        """Renew a leased unit once for the observed credential generation.
 
-        A changed generation means another caller already renewed this account.
-        Refresh rejection triggers a full exchange for the same account only.
-        Network or server failures propagate without discarding credentials.
+        Renewal runs under the account's authentication lock. A changed
+        generation means another caller already renewed this account. An
+        explicit refresh rejection triggers a full login for the same account
+        and clears the old secret fields on replacement.
+
+        Args:
+            unit: Account unit whose lease the caller holds.
+            generation: Credential generation observed before requesting renewal.
+
+        Returns:
+            The current [Credential][skport.auth.credential.Credential],
+            which can be a replacement object after a new login.
+
+        Raises:
+            AuthError: No credential exists or a new login was rejected.
+            ConfigError: The transport is closed or persistence failed.
+            NetworkError: The exchange failed to complete.
+            DecodeError: The service returned malformed credential data.
+            APIError: An endpoint reported a rate limit or other HTTP failure.
         """
         async with unit.auth_lock:
             credential = unit.credential
@@ -222,10 +349,30 @@ class TokenPool:
         token: str | None = None,
         exclude: set[str] | None = None,
     ) -> AsyncIterator[PoolUnit]:
-        """Hold one account's gate through authentication and request completion.
+        """Reserve one account slot for the duration of an `async with` block.
 
-        Public selection skips unavailable accounts and failed cold logins.
-        Explicit owner calls keep their account identity on every failure.
+        On entry the pool applies pacing, loads or obtains a credential and
+        renews it if needed. Public selection skips failed preparations.
+        Explicit account failures propagate without trying a different account.
+        The slot is released on exit, including cancellation.
+
+        Args:
+            token: Optional owner token. If omitted, choose from public accounts.
+            exclude: Optional set of account fingerprints or token strings
+                to skip during public selection. Prefer fingerprints. An
+                explicit owner selection ignores this set.
+
+        Yields:
+            The selected [PoolUnit][skport.auth.pool.PoolUnit] with its
+            credential prepared and one lease slot held.
+
+        Raises:
+            ConfigError: The pool is closed, the explicit token is invalid,
+                or the selected owner's credentials cannot be saved.
+            PoolExhausted: No public account can be prepared or the explicitly
+                selected account is cooling down.
+            AuthError: The selected owner's account login failed.
+            SkportError: Another SDK error occurred while preparing the owner.
         """
         self._assert_open()
         if token is not None:
@@ -293,7 +440,13 @@ class TokenPool:
         )
 
     async def close(self) -> None:
-        """Wait for account gates, then release retained credential references."""
+        """Stop new leases and wait for outstanding account slots to release.
+
+        Clears in-memory secret fields for public and owner units and empties
+        the pool. Persisted files and the flow's transport are left in place.
+        Repeated calls are harmless. Call this after leaving all leases to
+        avoid waiting on a slot held by the current task.
+        """
         async with self._close_lock:
             if self._closed:
                 return

@@ -1,3 +1,5 @@
+"""Opt-in local persistence of SKPORT login state."""
+
 from __future__ import annotations
 
 import hashlib
@@ -13,13 +15,26 @@ from skport.errors import ConfigError
 
 
 class CredentialStore:
-    """Optional disk cache; the default token pool keeps credentials in RAM.
+    """Persist reusable credentials across runs in a private directory.
 
-    Entries contain credentials and signing keys, never account tokens. Their
-    filenames include a deployment namespace to prevent cross-region reuse.
+    The default pool keeps credentials in memory. Set `ClientConfig.login_store`
+    or supply a store directly to enable persistence. JSON files omit account
+    tokens but contain unencrypted SKPORT credentials and signing keys. Keep
+    the directory outside source control and restrict access to the application.
+
+    Attributes:
+        root (Path): Directory containing one JSON file per account and namespace.
+        namespace (str): Deployment label used to separate entries for a token.
     """
 
     def __init__(self, root: str | Path, *, namespace: str = "global") -> None:
+        """Choose the directory and namespace without writing any files.
+
+        Args:
+            root: Private directory path. A leading `~` is expanded.
+            namespace: Label included in the account lookup key. The default
+                matches the global deployment.
+        """
         self.root = Path(root).expanduser()
         self.namespace = namespace
 
@@ -28,7 +43,16 @@ class CredentialStore:
         return self.root / f"{digest}.json"
 
     def load(self, token: str) -> Credential | None:
-        """Load a valid cache entry, treating missing or corrupt files as misses."""
+        """Load an account entry and restore its elapsed renewal time.
+
+        Args:
+            token: Owner-supplied account token matching the saved entry.
+
+        Returns:
+            A new [Credential][skport.auth.credential.Credential] containing
+            the supplied token and stored state, or `None` for a missing,
+            unreadable or invalid entry. Loading does not contact SKPORT.
+        """
         try:
             data = json.loads(self._path(token).read_text(encoding="utf-8"))
             if not isinstance(data, dict) or data.get("schema") != 1:
@@ -60,7 +84,16 @@ class CredentialStore:
             return None
 
     def save(self, credential: Credential) -> None:
-        """Atomically write an entry without serializing the account token."""
+        """Create the directory as needed and atomically replace one entry.
+
+        Args:
+            credential: Account state to save. The token selects the file
+                and is omitted from the serialized contents.
+
+        Raises:
+            ConfigError: The directory or file could not be written, or
+                the entry contains invalid JSON numbers.
+        """
         payload = {
             "schema": 1,
             "cred": credential.cred,
@@ -86,5 +119,13 @@ class CredentialStore:
                 Path(temporary).unlink(missing_ok=True)
 
     def clear(self, token: str) -> None:
-        """Remove one entry; a missing file is already cleared."""
+        """Delete an account's saved entry if present.
+
+        Args:
+            token: Account token selecting the file in this namespace.
+                Any in-memory credential remains unchanged.
+
+        Raises:
+            OSError: The file exists but cannot be removed.
+        """
         self._path(token).unlink(missing_ok=True)

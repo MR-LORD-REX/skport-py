@@ -18,10 +18,20 @@ if TYPE_CHECKING:
     from skport.config import Language
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+"""Uppercase HTTP methods eligible for automatic retries and credential recovery."""
 
 
 def query_pairs(params: Mapping[str, Any] | None) -> list[tuple[str, str]]:
-    """Flatten parameters in their supplied order, preserving repeated values."""
+    """Convert query parameters to ordered string pairs.
+
+    Args:
+        params: Query mapping. List and tuple values are expanded in order.
+            Keys with a value of `None` and individual `None` items are skipped.
+
+    Returns:
+        A list of key-value pairs, including repeated keys and empty strings.
+        A missing or empty mapping produces an empty list.
+    """
     pairs: list[tuple[str, str]] = []
     for key, value in (params or {}).items():
         if value is None:
@@ -32,7 +42,16 @@ def query_pairs(params: Mapping[str, Any] | None) -> list[tuple[str, str]]:
 
 
 def canonical_query(params: Mapping[str, Any] | None) -> str:
-    """Encode the exact query sequence used for both signing and transport."""
+    """Encode the ordered query used for signed reads.
+
+    Args:
+        params: Mapping accepted by [query_pairs][skport.api.request.query_pairs],
+            or `None` for no parameters.
+
+    Returns:
+        A URL-encoded query string without a leading question mark, or an
+        empty string when there are no pairs.
+    """
     return urlencode(query_pairs(params))
 
 
@@ -46,7 +65,36 @@ async def execute(
     role: str | None,
     language: Language,
 ) -> Any:
-    """Lease a credential, recover once, and retry only safe operations."""
+    """Execute a prepared signed request under an account lease.
+
+    Prefer [RequestAPI.request][skport.api.base.RequestAPI.request] for input
+    validation, owner requirements and caching. This lower-level coroutine
+    handles retries, credential recovery and request measurements. On safe
+    public reads, a final authentication or rate-limit failure can move the
+    request to another eligible account.
+
+    Args:
+        api: Open API that supplies the pool, transport, retry policy and metrics.
+        method: Uppercase HTTP verb. Only `SAFE_METHODS` allow retries.
+        path: Validated endpoint path without a host or query.
+        params: Query mapping to encode in order, or `None`.
+        body: Serialized request body, or `None` for a bodyless request.
+        token: Explicit owner token or `None` for a public lookup.
+        role: Owner game-role header when applicable, otherwise `None`.
+        language: Normalized locale for the request headers.
+
+    Returns:
+        The decoded service `data` value, including a possible `None`.
+
+    Raises:
+        ConfigError: The pool or transport is closed, or the token is invalid.
+        PoolExhausted: No eligible unit was available to serve the request.
+        AuthError: Authentication failed after applicable recovery.
+        RateLimitError: The service throttled the request after applicable retries.
+        NetworkError: A request could not complete.
+        DecodeError: The response could not be decoded or validated.
+        APIError: Another business or HTTP error occurred.
+    """
     excluded: set[str] = set()
     last_error: SkportError | None = None
     public_attempts = len(api.pool) if token is None else 1

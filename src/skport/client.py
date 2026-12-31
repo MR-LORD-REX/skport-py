@@ -15,11 +15,30 @@ from skport.games.registry import GameRegistry
 
 
 class SkportClient:
-    """Use one SKPORT API to access registered game clients.
+    """Share one asynchronous SKPORT API across registered game clients.
 
-    Use ``client.endfield`` for Endfield operations and ``game()`` for other
-    registered clients. Use ``async with SkportClient(...)`` to release the
-    resources created by the client when finished.
+    Supply account tokens for a new API or borrow an existing API. Construction
+    and context entry perform no network requests. Access `client.endfield` for
+    typed profiles, character builds, owner operations and game reference data.
+    Use `async with` or await `close()` to release resources created here.
+
+    Attributes:
+        api (SkportAPI): Shared API for authentication, caching and HTTP requests.
+        config (ClientConfig): Effective settings for the facade, including
+            any local artwork preference.
+        registry (GameRegistry): Game factories and lazily created client instances.
+
+    Examples:
+        Read a public identity using an account token supplied by the caller.
+
+        ```python
+        from skport import SkportClient
+
+        async def player_name(token: str, skport_id: str) -> str:
+            async with SkportClient(tokens=[token]) as client:
+                user = await client.endfield.verify_skid(skport_id)
+                return user.in_game_name
+        ```
     """
 
     def __init__(
@@ -36,21 +55,24 @@ class SkportClient:
         """Create a client from an existing API or a list of account tokens.
 
         Args:
-            api: Existing ``SkportAPI`` to share across clients. The caller
+            api: Existing `SkportAPI` to share across clients. The caller
                 manages its lifetime.
-            tokens: Nonempty list of account tokens for a client-created API.
-            config: API settings used when constructing an API from tokens.
-            lang: Default request language for a client-created API. Overrides
-                the language in ``config`` when supplied.
-            region: Deployment for a client-created API. Only the global
-                deployment is supported.
-            icon_source: Preferred source for artwork in normalized results.
-            assets: Existing ``AssetManager`` to share with game clients. The
-                caller manages its lifetime.
+            tokens: Nonempty list of account tokens for public requests.
+                Required when `api` is omitted.
+            config: Settings for a new API. Defaults to `ClientConfig()`.
+            lang: Optional language or alias overriding `config.lang` for a
+                new API. The default configuration uses English.
+            region: Optional override for `config.region` on a new API.
+                Only the global deployment is supported.
+            icon_source: Optional `"skport"` or `"enka"` artwork preference.
+                Overrides the facade's setting without modifying a shared API.
+            assets: Existing [AssetManager][skport.assets.store.AssetManager]
+                owned by the caller. When omitted, the facade creates its own
+                manager on first use.
 
         Raises:
-            ConfigError: Neither data source was supplied, ``api`` was combined
-                with ``tokens``, ``config``, ``lang`` or ``region``, or a setting
+            ConfigError: Neither data source was supplied, `api` was combined
+                with `tokens`, `config`, `lang` or `region`, or a token or setting
                 is invalid.
         """
         try:
@@ -84,9 +106,13 @@ class SkportClient:
         )
 
     async def __aenter__(self) -> SkportClient:
-        """Return this client for an ``async with`` block.
+        """Enter the client context without warming the account pool.
 
-        Network authentication begins on the first request or a call to ``warm()``.
+        Returns:
+            This open client.
+
+        Raises:
+            ConfigError: The client has already been closed.
         """
         self._require_open()
         return self
@@ -97,12 +123,30 @@ class SkportClient:
 
     @property
     def endfield(self) -> EndfieldClient:
-        """Return the Endfield client backed by the shared SKPORT API."""
+        """Access the Endfield client backed by the shared API and assets.
+
+        Returns:
+            The cached [EndfieldClient][skport.games.endfield.client.EndfieldClient],
+            created the first time the game is selected.
+
+        Raises:
+            ConfigError: The facade is closed.
+            OSError: The default asset directory cannot be created.
+        """
         return cast(EndfieldClient, self.game(Game.ENDFIELD))
 
     @property
     def assets(self) -> AssetManager:
-        """Return the shared manager for Enka game data and artwork."""
+        """Access the shared manager for Enka game data.
+
+        Returns:
+            The supplied [AssetManager][skport.assets.store.AssetManager] or
+            one created on first access. This property can create the default
+            cache directory without downloading any tables.
+
+        Raises:
+            OSError: The default asset directory cannot be created.
+        """
         if self._assets is None:
             self._assets = AssetManager(self.config, self.api.transport)
         return self._assets
@@ -111,13 +155,14 @@ class SkportClient:
         """Update the Enka game-data snapshot used by game clients.
 
         Returns:
-            ``AssetUpdate`` with the installed snapshot and whether its source
-            revision changed.
+            An [AssetUpdate][skport.assets.manifest.AssetUpdate] describing
+            the installed snapshot, previous revision and whether it changed.
 
         Raises:
-            AssetError: Updates are unavailable in offline mode, or loading or
-                validating the upstream assets failed.
+            AssetError: The manager is closed, offline mode prevents updates,
+                or loading, validating or installing the snapshot failed.
             ConfigError: The client is closed.
+            OSError: The default asset directory cannot be created.
         """
         self._require_open()
         return await self.assets.update()
@@ -126,19 +171,25 @@ class SkportClient:
         """Get a client for a registered game.
 
         Args:
-            game: A built-in ``Game`` member or a registered game name.
+            game: A [Game][skport.games.base.Game] member or registered
+                name. Names are stripped and lowercased before lookup.
 
         Returns:
-            The game's client, created on first access and reused thereafter.
+            The registered [GameClient][skport.games.base.GameClient]
+            instance, created on first access and reused thereafter.
 
         Raises:
-            ConfigError: The game is unregistered or the client is closed.
+            ConfigError: The name is blank or unregistered, or the facade is closed.
+            OSError: The Endfield factory cannot create its default asset directory.
         """
         self._require_open()
         return self.registry.create(game, self.api)
 
     async def warm(self) -> None:
-        """Authenticate public pool accounts concurrently before serving requests.
+        """Prepare the public accounts concurrently before serving requests.
+
+        Warming is optional. It succeeds when at least one account is ready
+        and leaves asset downloads and game lookups for later requests.
 
         Raises:
             PoolExhausted: The pool has no account available to serve a request.
@@ -150,7 +201,9 @@ class SkportClient:
     async def close(self) -> None:
         """Release the game clients and any API or asset manager created here.
 
-        This method is safe to call more than once.
+        Borrowed resources remain the caller's responsibility. Repeated calls
+        have no effect. A registered client's cleanup error propagates after
+        the registry has attempted to close the other game clients.
         """
         if self._closed:
             return

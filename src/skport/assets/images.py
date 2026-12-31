@@ -8,10 +8,26 @@ from urllib.parse import quote, urlsplit
 from skport.errors import AssetError
 
 ENKA_IMAGE_BASE = "https://enka.network/ui/ef/"
+"""HTTPS base URL used to resolve Endfield artwork on the Enka CDN."""
 
 
 def enka_image(path: str | None) -> str | None:
-    """Normalize a canonical icon/art path to its official CDN URL."""
+    """Build an Enka Endfield image URL without fetching the image.
+
+    Args:
+        path: A store image path, an existing HTTPS URL under
+            `enka.network/ui/ef/`, or `None`. Store paths can include the
+            `ui/ef/` prefix. Missing file extensions default to `.png`.
+
+    Returns:
+        The normalized HTTPS URL, or `None` for an absent or blank path.
+        Relative paths are URL encoded after normalizing slashes.
+
+    Raises:
+        AssetError: An absolute URL points outside the supported CDN, or
+            a relative path contains a parent directory, query or fragment.
+        ValueError: The URL parser rejects a malformed address.
+    """
     if not path or not path.strip():
         return None
     value = path.strip().replace("\\", "/")
@@ -31,10 +47,19 @@ def enka_image(path: str | None) -> str | None:
 
 
 def enka_item_image(path: str | None) -> str | None:
-    """Resolve weapon and essence icons into the official itemicon directory.
+    """Resolve a weapon or essence icon under the CDN's `itemicon/` directory.
 
-    Some raw store entries contain only a root-level filename, while the CDN
-    serves that same item under itemicon.
+    Args:
+        path: Optional icon path or URL accepted by
+            [enka_image][skport.assets.images.enka_image].
+
+    Returns:
+        A URL built from the normalized filename, discarding any previous
+        directory, or `None` if the input was absent or blank.
+
+    Raises:
+        AssetError: The image path or CDN is unsupported.
+        ValueError: The URL parser rejects a malformed address.
     """
     normalized = enka_image(path)
     if normalized is None:

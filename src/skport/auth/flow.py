@@ -1,3 +1,5 @@
+"""Asynchronous SKPORT login and credential renewal."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -14,17 +16,47 @@ _REFRESH = "/web/v1/auth/refresh"
 
 
 class AuthFlow:
-    """Exchange account tokens and renew reusable SKPORT signing keys."""
+    """Authenticate an account and renew its SKPORT credential.
+
+    The pool normally invokes these coroutines under its account lock and
+    manages caching. A standalone flow performs each exchange on demand.
+
+    Attributes:
+        config (ClientConfig): Login language, hosts and protocol settings.
+        transport (Transport): Caller-owned HTTP transport used for all exchanges.
+    """
 
     def __init__(self, config: ClientConfig, transport: Transport) -> None:
+        """Bind the flow to existing request resources.
+
+        Args:
+            config: [ClientConfig][skport.config.ClientConfig] for the deployment.
+            transport: Open [Transport][skport.transport.session.Transport].
+                The caller is responsible for closing it.
+        """
         self.config = config
         self.transport = transport
 
     async def authenticate(self, token: str) -> Credential:
-        """Authenticate with two requests, without loading game bindings.
+        """Exchange an account token for a SKPORT credential.
 
-        A grant code is consumed immediately. The resulting credential and
-        signing key are the reusable intermediates retained by the token pool.
+        The two-request login consumes the application grant immediately.
+        The returned credential can be used across languages. This operation
+        leaves game binding discovery to the caller.
+
+        Args:
+            token: Account token supplied by the account owner.
+
+        Returns:
+            A new [Credential][skport.auth.credential.Credential] with
+            reusable login state and the account IDs supplied by the service.
+
+        Raises:
+            AuthError: An account grant or credential exchange was rejected.
+            DecodeError: A response is malformed or a required value is absent.
+            APIError: An endpoint reported a rate limit or another HTTP failure.
+            NetworkError: An HTTP exchange did not complete.
+            ConfigError: The configured deployment or transport is unavailable.
         """
         headers = account_headers(language=self.config.lang, user_agent=self.config.user_agent)
         grant_response = await self.transport.request(
@@ -55,10 +87,22 @@ class AuthFlow:
         )
 
     async def refresh(self, credential: Credential) -> Credential:
-        """Renew the signing key using the existing credential.
+        """Update the signing key of an existing SKPORT credential in place.
 
-        The refresh endpoint accepts cred without a signature, allowing
-        renewal even after the old signing key stops being usable.
+        Args:
+            credential: Login state for the account to renew.
+
+        Returns:
+            The same [Credential][skport.auth.credential.Credential] with
+            its new key, renewal timestamps and incremented generation.
+
+        Raises:
+            AuthError: The service rejected renewal. The calling pool can
+                attempt a new login for that account.
+            DecodeError: The response or replacement key is malformed.
+            APIError: The endpoint reported a rate limit or another HTTP failure.
+            NetworkError: The renewal request did not complete.
+            ConfigError: The configured deployment or transport is unavailable.
         """
         headers = {
             **account_headers(language=self.config.lang, user_agent=self.config.user_agent),
