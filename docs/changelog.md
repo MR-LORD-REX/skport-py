@@ -4,7 +4,7 @@ Highlights from the [repository tags](https://github.com/MR-LORD-REX/skport-py/t
 Check `skport.__version__` when comparing an installed package with this site,
 which follows the default branch.
 
-## Unreleased
+## [1.0.0](https://github.com/MR-LORD-REX/skport-py/compare/v0.1.4...v1.0.0) · 2026-12-31
 
 - Migrated the documentation to MkDocs Material with generated Python and Pydantic references.
 - Added docstring and site checks and prepared tag-based PyPI Trusted Publishing.
