@@ -18,29 +18,78 @@ _PARAMETER = re.compile(r"\{([A-Za-z0-9_]+)(?::([^}]+))?\}")
 
 
 def wire_object(value: Any, source: str) -> dict[str, Any]:
-    """Require a JSON object at a response boundary."""
+    """Check that a decoded response section is a dictionary.
+
+    Args:
+        value: JSON value to inspect.
+        source: Section name to include in the error.
+
+    Returns:
+        The original dictionary without copying or checking its entries.
+
+    Raises:
+        DecodeError: The value is not a dictionary.
+    """
     if not isinstance(value, dict):
         raise DecodeError(f"{source} must be an object")
     return value
 
 
 def wire_list(value: Any, source: str) -> list[Any]:
-    """Require a JSON array at a response boundary."""
+    """Require an array at a named response boundary.
+
+    Args:
+        value: Decoded JSON value to check.
+        source: Name used to identify the section in diagnostics.
+
+    Returns:
+        The original list with its order and elements unchanged.
+
+    Raises:
+        DecodeError: The value is not a list.
+    """
     if not isinstance(value, list):
         raise DecodeError(f"{source} must be an array")
     return value
 
 
 def image_links(
-    skport: str | None = None, enka: str | None = None,
+    skport: str | None = None,
+    enka: str | None = None,
     preferred: ImageSource = ImageSource.SKPORT,
 ) -> ImageLinks:
-    """Keep both artwork candidates and resolve only canonical Enka paths."""
+    """Combine source artwork and a canonical image path.
+
+    Args:
+        skport: Optional absolute SKPORT URL. Blank strings become `None`.
+        enka: Optional Enka path or supported CDN URL.
+        preferred: First choice for display, defaulting to SKPORT.
+
+    Returns:
+        [ImageLinks][skport.games.endfield.models.images.ImageLinks] retaining both
+        candidates. The selected URL may be absent.
+
+    Raises:
+        AssetError: The Enka path is invalid or uses an unsupported host.
+        ValidationError: A candidate fails the model's HTTP URL check.
+    """
     return ImageLinks(skport=skport or None, enka=enka_image(enka), preferred=preferred)
 
 
 def numeric(value: Any, default: float = 0) -> float:
-    """Read an explicit wire number, rejecting non-finite or malformed values."""
+    """Convert a service number while preserving an explicit fallback for missing data.
+
+    Args:
+        value: Number or value accepted by `float()`.
+        default: Value returned unchanged for `None` or an empty string. Defaults to zero.
+
+    Returns:
+        The finite floating-point value or the supplied default.
+
+    Raises:
+        DecodeError: Float conversion raises a type or value error, or the result
+            is infinite or NaN.
+    """
     if value is None or value == "":
         return default
     try:
@@ -53,7 +102,18 @@ def numeric(value: Any, default: float = 0) -> float:
 
 
 def timestamp(value: Any, *, milliseconds: bool = False) -> datetime | None:
-    """Convert an explicit Unix timestamp; zero and empty fields mean missing."""
+    """Convert a service clock reading to a timezone-aware UTC instant.
+
+    Args:
+        value: Unix time as a number or numeric string.
+        milliseconds: Divide by 1,000 before conversion when true. Defaults to seconds.
+
+    Returns:
+        A UTC datetime, or `None` for an absent, empty or zero value.
+
+    Raises:
+        DecodeError: The number is malformed, non-finite or outside the supported range.
+    """
     if value is None or value == "" or numeric(value) == 0:
         return None
     seconds = numeric(value) / (1000 if milliseconds else 1)
@@ -64,24 +124,55 @@ def timestamp(value: Any, *, milliseconds: bool = False) -> datetime | None:
 
 
 def rarity(value: Any) -> int:
-    """Read stable rarity keys without parsing translated color names."""
+    """Extract the numeric rank from a service rarity key.
+
+    Args:
+        value: Rarity key or a dictionary with a string `key`.
+
+    Returns:
+        The trailing integer, falling back to zero when no digits are present.
+    """
     key = value.get("key", "") if isinstance(value, dict) else str(value or "")
     match = re.search(r"(\d+)$", key)
     return int(match[1]) if match else 0
 
 
 def semantic(value: Any, preferred: ImageSource = ImageSource.SKPORT) -> SemanticLabel:
-    """Retain the stable enum key and the service's localized display label."""
+    """Normalize a service label while retaining its stable key.
+
+    Args:
+        value: An object with `key`, `value` and optional artwork, or a scalar
+            used as both the key and the display name.
+        preferred: Artwork preference, defaulting to SKPORT.
+
+    Returns:
+        A [SemanticLabel][skport.games.endfield.models.images.SemanticLabel] with
+        empty text for unavailable values.
+
+    Raises:
+        ValidationError: The supplied icon URL fails image validation.
+    """
     if isinstance(value, dict):
         return SemanticLabel(
-            key=str(value.get("key") or ""), name=str(value.get("value") or ""),
+            key=str(value.get("key") or ""),
+            name=str(value.get("value") or ""),
             icons=image_links(value.get("iconUrl") or value.get("icon"), preferred=preferred),
         )
     return SemanticLabel(key=str(value or ""), name=str(value or ""))
 
 
 def description(text: str, params: dict[str, Any] | None = None) -> str:
-    """Render parameter metadata; a percent placeholder defines the unit."""
+    """Render parameters and remove recognized formatting tags from game text.
+
+    Args:
+        text: Template containing named placeholders such as `{amount:0.0%}`.
+        params: Optional placeholder values. Unmatched placeholders remain visible.
+
+    Returns:
+        Plain display text. Numeric percentages use zero or one decimal place
+        according to the format. Other numeric values use general formatting
+        and nonnumeric values are converted to strings.
+    """
     values = params or {}
 
     def replace(match: re.Match[str]) -> str:

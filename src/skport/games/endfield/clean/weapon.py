@@ -72,7 +72,26 @@ def build_weapon(
     tables: dict[str, Any] | None,
     preferred: ImageSource,
 ) -> Weapon | None:
-    """Keep all observed levels and derive effects only from identified assets."""
+    """Assemble the equipped weapon, its effective skills and essence terms.
+
+    Args:
+        raw_character: Character record containing the optional `weapon` object.
+        resolved: Matching character and weapon metadata, or `None`.
+        tables: Optional snapshot with skill curves, weapon bounds and essence data.
+        preferred: Image preference for the weapon, skills and essence.
+
+    Returns:
+        A [Weapon][skport.games.endfield.models.weapon.Weapon], or `None` when
+        the character has no weapon record. A base and bonus level split is
+        reported only when the observed level agrees with the unlock bounds
+        and available matching essence points.
+
+    Raises:
+        MappingError: Observed skills cannot be aligned to a canonical template.
+        DecodeError: A source number is malformed or non-finite.
+        AssetError: A canonical image path is invalid.
+        ValidationError: A weapon, skill or essence field fails validation.
+    """
     raw = raw_character.get("weapon")
     if not raw:
         return None

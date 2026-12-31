@@ -39,7 +39,20 @@ def _days(data: Any) -> list[AttendanceDay]:
 
 
 def attendance_status(data: Any, preferred: ImageSource) -> AttendanceStatus:
-    """Decode the owner's calendar and keep the service flag independent of its days."""
+    """Convert an attendance read into calendar slots and reward metadata.
+
+    Args:
+        data: Decoded attendance data with `calendar` and `hasToday`.
+        preferred: Artwork provider for reward icons.
+
+    Returns:
+        [AttendanceStatus][skport.games.endfield.models.attendance.AttendanceStatus]
+        with monthly slots, any first-time slots and an award lookup by ID.
+
+    Raises:
+        DecodeError: A required field is absent, a section has the wrong shape
+            or a timestamp or reward fails validation.
+    """
     raw = wire_object(data, "attendance")
     try:
         return AttendanceStatus(
@@ -58,7 +71,19 @@ def _awards(data: Any) -> list[AttendanceAwardRef]:
 
 
 def check_in_result(data: Any, preferred: ImageSource) -> CheckInResult:
-    """Decode ordered award references and available reward metadata."""
+    """Normalize a completed claim response without sending another request.
+
+    Args:
+        data: Decoded claim data with `awardIds` and optional tomorrow rewards.
+        preferred: Artwork preference for reward metadata.
+
+    Returns:
+        [CheckInResult][skport.games.endfield.models.attendance.CheckInResult]
+        preserving both award lists in the order supplied by the service.
+
+    Raises:
+        DecodeError: The award list, timestamp or resource metadata is malformed.
+    """
     raw = wire_object(data, "check-in")
     try:
         stamp = raw.get("ts")

@@ -1,4 +1,4 @@
-"""Public and owner Endfield clients with normalized card-ready outputs."""
+"""Endfield game client for public profiles, owner requests and game reference data."""
 
 from __future__ import annotations
 
@@ -58,12 +58,44 @@ def _optional_lookup_issue(path: str, exc: SkportError) -> ModelIssue:
 
 
 class EndfieldClient:
-    """Fetch Endfield player, owner, and wiki data through a shared SKPORT API.
+    """Read Endfield profiles, builds, game reports and wiki articles asynchronously.
 
-    Public game reads select a player by SKPORT ID. Owner reads require the
-    account token and verify the selected role against that token's bindings.
-    Access decoded service payloads through ``raw`` or through the ``raw`` option
-    on methods that expose it.
+    Use `client.endfield` on [SkportClient][skport.client.SkportClient].
+    Public game reads resolve a SKPORT community ID to a visible game role.
+    Owner requests require an explicit account token and check the selected
+    role against that token's bindings.
+
+    Most reads return Pydantic models. `attendance()`, `check_in()` and
+    `inventory()` return decoded data by default. Pass `raw=False` on these
+    methods for typed results. `check_in()` submits a reward claim.
+
+    Requests can raise [SkportError][skport.errors.SkportError] subclasses
+    for authentication failures, unavailable accounts, rate limits, network
+    failures and service errors. Method documentation covers input checks
+    and endpoint-specific failures.
+
+    The facade manages its game clients. If constructing this class directly,
+    use `async with` or await `close()` to release any assets created here.
+    The caller remains responsible for the API and any supplied asset manager.
+
+    Attributes:
+        game: Registry name, `Game.ENDFIELD` by default.
+        api: Shared [SkportAPI][skport.api.raw.SkportAPI] for account and
+            game requests.
+        raw: [EndfieldRawAPI][skport.games.endfield.api.EndfieldRawAPI]
+            exposing decoded endpoint data.
+        config: [ClientConfig][skport.config.ClientConfig] used for model
+            language, artwork and build calculation.
+
+    Examples:
+        Read the public game card with a configured client inside a coroutine.
+
+        ```python
+        card = await client.endfield.profile(skport_id)
+        print(card.player.name, card.authority_level)
+        for operator in card.characters:
+            print(operator.name, operator.level)
+        ```
     """
 
     game: Game | str = Game.ENDFIELD
@@ -81,7 +113,9 @@ class EndfieldClient:
             api: Shared API for authentication and requests.
             assets: Optional shared canonical asset manager. The caller manages
                 its lifetime. The client creates its own manager when needed.
-            config: Client settings. Defaults to the API's configuration.
+            config: Optional settings for normalizing responses and creating
+                assets. Defaults to the API configuration. The shared API
+                retains its own request settings.
         """
         self.api = api
         self.raw = api.endfield
@@ -92,14 +126,31 @@ class EndfieldClient:
 
     @property
     def assets(self) -> AssetManager:
-        """Return the canonical asset manager, creating it on first access."""
+        """Get the asset manager without downloading game tables.
+
+        Returns:
+            The supplied [AssetManager][skport.assets.store.AssetManager]
+            or one created and retained on first access.
+
+        Raises:
+            OSError: A new manager cannot create its default cache directory.
+        """
         if self._assets is None:
             self._assets = AssetManager(self.config, self.api.transport)
         return self._assets
 
     @property
     def builds(self) -> BuildService:
-        """Return the build service for normalizing cards and character stats."""
+        """Get the service used to normalize player cards and operator builds.
+
+        Returns:
+            A [BuildService][skport.games.endfield.builds.BuildService] created
+            on first access using this client's asset manager, configuration
+            and shared API.
+
+        Raises:
+            OSError: The asset manager cannot create its default cache directory.
+        """
         from skport.games.endfield.builds import BuildService
 
         if self._build_service is None:
@@ -107,7 +158,7 @@ class EndfieldClient:
         return self._build_service
 
     async def __aenter__(self) -> EndfieldClient:
-        """Return this client for an ``async with`` block."""
+        """Return this client for an `async with` block."""
         return self
 
     async def __aexit__(self, *_: object) -> None:
@@ -115,7 +166,10 @@ class EndfieldClient:
         await self.close()
 
     async def close(self) -> None:
-        """Release the canonical asset manager created by this client, if any."""
+        """Close the asset manager if this client created it.
+
+        The shared API and any caller-supplied asset manager remain open.
+        """
         if self._owns_assets and self._assets is not None:
             await self._assets.close()
 
@@ -129,33 +183,54 @@ class EndfieldClient:
     ) -> Target:
         """Resolve a public SKPORT ID to a visible Endfield role.
 
+        The target's binding is checked even when both filters are supplied.
+        With no filters, [select_role][skport.games.endfield.identity.select_role]
+        uses the account and role defaults when needed.
+
         Args:
             skport_id: Public SKPORT community ID of the player.
-            role_id: Endfield role ID to match when supplied.
-            server_id: Endfield server ID to match when supplied.
+            role_id: Optional Endfield game UID to match across accounts.
+            server_id: Optional server ID to disambiguate the role.
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``Target`` with the SKPORT ID, Endfield role ID, and server ID.
+            A [Target][skport.games.endfield.identity.Target] containing the
+            three IDs as strings, ready for raw card requests.
 
         Raises:
-            TargetNotFound: The filters select no visible role or are ambiguous.
+            ConfigError: The SKPORT ID is blank or boolean, or the language
+                is unsupported.
+            TargetNotFound: No visible role matches or the selection is ambiguous.
+            PrivacyError: SKPORT reports that the requested information is hidden.
+            DecodeError: The binding response is malformed.
         """
         return await self.api.resolve_target(skport_id, role_id=role_id, server_id=server_id, lang=lang)
 
     @overload
     async def skport_profile(
-        self, skport_id: str | int, *, lang: str | Language | None = None, raw: Literal[False] = False,
+        self,
+        skport_id: str | int,
+        *,
+        lang: str | Language | None = None,
+        raw: Literal[False] = False,
     ) -> SocialProfile: ...
 
     @overload
     async def skport_profile(
-        self, skport_id: str | int, *, lang: str | Language | None = None, raw: Literal[True],
+        self,
+        skport_id: str | int,
+        *,
+        lang: str | Language | None = None,
+        raw: Literal[True],
     ) -> dict[str, Any]: ...
 
     @overload
     async def skport_profile(
-        self, skport_id: str | int, *, lang: str | Language | None = None, raw: bool,
+        self,
+        skport_id: str | int,
+        *,
+        lang: str | Language | None = None,
+        raw: bool,
     ) -> SocialProfile | dict[str, Any]: ...
 
     async def skport_profile(
@@ -167,17 +242,27 @@ class EndfieldClient:
     ) -> SocialProfile | dict[str, Any]:
         """Fetch a public SKPORT community profile.
 
+        This read skips game bindings, cards and asset loading. Use
+        [profile][skport.games.endfield.client.EndfieldClient.profile]
+        for the player's Endfield game data.
+
         Args:
             skport_id: Public SKPORT community ID of the user.
             lang: Response language. Defaults to the configured language.
-            raw: Return the decoded community-profile payload.
+            raw: Set to `True` to skip identity validation and normalization.
+                Defaults to `False`.
 
         Returns:
-            ``SocialProfile`` with the community username, biography, avatar,
-            and available social counts, or the decoded payload when ``raw=True``.
-            Use ``profile()`` to fetch the player's Endfield game data.
+            A [SocialProfile][skport.games.endfield.models.user.SocialProfile]
+            with the community username, biography, avatar and available
+            social counts. With `raw=True`, the original `data` value is
+            returned, normally a profile dictionary or `None` for JSON null.
 
         Raises:
+            ConfigError: The SKPORT ID is blank or boolean, or the language
+                is unsupported.
+            TargetNotFound: The requested community user cannot be found.
+            PrivacyError: SKPORT reports that the profile is hidden.
             DecodeError: The typed response is malformed or identifies a
                 different user from the requested SKPORT ID.
         """
@@ -196,6 +281,9 @@ class EndfieldClient:
     ) -> VerifiedUser:
         """Verify a public community profile and its visible Endfield binding.
 
+        The profile and binding requests bypass the response cache and run
+        concurrently. No game card or calculation assets are needed.
+
         Args:
             skport_id: Public SKPORT community ID as a string or integer.
             role_id: Endfield role ID to match when supplied.
@@ -203,12 +291,17 @@ class EndfieldClient:
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``VerifiedUser`` with social identity and the selected Endfield role,
-            built from fresh profile and binding responses.
+            A [VerifiedUser][skport.games.endfield.models.user.VerifiedUser]
+            with public scope, separate community and game names, and the
+            selected role and server IDs.
 
         Raises:
-            ConfigError: The SKPORT ID is empty or has an unsupported type.
+            ConfigError: The SKPORT ID is blank or has an unsupported type,
+                or the language is unsupported.
             TargetNotFound: The filters select no visible role or are ambiguous.
+            PrivacyError: SKPORT reports that the requested information is hidden.
+            DecodeError: A response is malformed or the profile identifies
+                a different SKPORT user.
         """
         if not isinstance(skport_id, (str, int)) or isinstance(skport_id, bool) or not str(skport_id).strip():
             raise ConfigError("skport_id must be a nonempty identifier")
@@ -230,18 +323,25 @@ class EndfieldClient:
     ) -> VerifiedUser:
         """Verify an account token and its selected Endfield role.
 
+        Both the binding and community profile reads bypass the response
+        cache and use the supplied account. No game card or assets are needed.
+
         Args:
             token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``VerifiedUser`` with social identity and the verified Endfield role,
-            built from fresh profile and binding responses.
+            A [VerifiedUser][skport.games.endfield.models.user.VerifiedUser]
+            with owner scope, community identity and game role. The result
+            contains no account credentials.
 
         Raises:
-            ConfigError: The token is empty or the role selector is malformed.
+            ConfigError: The token, role header or language is invalid.
             TargetNotFound: The selector matches no owned role or is ambiguous.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: A social profile or binding response is malformed.
         """
         if not isinstance(token, str) or not token.strip():
             raise ConfigError("account tokens must be nonempty strings")
@@ -254,22 +354,34 @@ class EndfieldClient:
 
     @overload
     async def profile(
-        self, skport_id: str | int, *, role_id: str | int | None = None,
-        server_id: str | int | None = None, lang: str | Language | None = None,
+        self,
+        skport_id: str | int,
+        *,
+        role_id: str | int | None = None,
+        server_id: str | int | None = None,
+        lang: str | Language | None = None,
         raw: Literal[False] = False,
     ) -> PlayerCard: ...
 
     @overload
     async def profile(
-        self, skport_id: str | int, *, role_id: str | int | None = None,
-        server_id: str | int | None = None, lang: str | Language | None = None,
+        self,
+        skport_id: str | int,
+        *,
+        role_id: str | int | None = None,
+        server_id: str | int | None = None,
+        lang: str | Language | None = None,
         raw: Literal[True],
     ) -> dict[str, Any]: ...
 
     @overload
     async def profile(
-        self, skport_id: str | int, *, role_id: str | int | None = None,
-        server_id: str | int | None = None, lang: str | Language | None = None,
+        self,
+        skport_id: str | int,
+        *,
+        role_id: str | int | None = None,
+        server_id: str | int | None = None,
+        lang: str | Language | None = None,
         raw: bool,
     ) -> PlayerCard | dict[str, Any]: ...
 
@@ -282,19 +394,33 @@ class EndfieldClient:
         lang: str | Language | None = None,
         raw: bool = False,
     ) -> PlayerCard | dict[str, Any]:
-        """Fetch the player's public Endfield game profile through containing all the public data .
+        """Read the Endfield card shared by a SKPORT user.
+
+        This method delegates to [card][skport.games.endfield.client.EndfieldClient.card].
+        For the community username, biography and social counts, use
+        [skport_profile][skport.games.endfield.client.EndfieldClient.skport_profile].
 
         Args:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
             server_id: Endfield server ID to match when supplied.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return decoded game-card data and skip build normalization.
+            raw: Set to `True` to skip asset loading and normalization.
+                Defaults to `False`.
 
         Returns:
-            ``PlayerCard`` with exposed player information, operator builds,
-            and game progress, or the decoded game-card payload when ``raw=True``.
-            Use ``skport_profile()`` for the user's SKPORT community profile.
+            A [PlayerCard][skport.games.endfield.models.profile.PlayerCard]
+            with exposed player information, builds and progress. With
+            `raw=True`, the original `data` value is returned, normally a
+            card dictionary or `None` for JSON null.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: Binding or card data cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed card data violates a model constraint.
         """
         return await self.card(skport_id, role_id=role_id, server_id=server_id, lang=lang, raw=raw)
 
@@ -309,16 +435,31 @@ class EndfieldClient:
     ) -> PlayerCard | dict[str, Any]:
         """Fetch the player's public Endfield game card.
 
+        The typed card keeps the reported ownership counts separate from
+        the visible roster and the ordered showcase IDs. Builds can be
+        partial if the default asset policy encounters missing data.
+
         Args:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
             server_id: Endfield server ID to match when supplied.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return decoded service data and skip build normalization.
+            raw: Set to `True` to skip asset loading and normalization.
+                Defaults to `False`.
 
         Returns:
-            ``PlayerCard`` with the exposed player information, operator builds,
-            and game progress, or the decoded card payload when ``raw=True``.
+            A [PlayerCard][skport.games.endfield.models.profile.PlayerCard]
+            with public scope. With `raw=True`, the original `data` value
+            is returned, normally a dictionary containing the card's
+            `detail` object or `None` for JSON null.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: Binding or card data cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed card data violates a model constraint.
         """
         target = await self.resolve(skport_id, role_id=role_id, server_id=server_id, lang=lang)
         data = await self.raw.detail(target, lang=lang)
@@ -341,15 +482,27 @@ class EndfieldClient:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
             server_id: Endfield server ID to match when supplied.
-            showcase_only: Limit the result to the player's configured showcase
-                and use its order.
-            full: Fetch the individual detail endpoint for every selected operator.
+            showcase_only: Use the configured showcase and its order when
+                true. Defaults to the whole exposed roster in card order.
+            full: Fetch each selected operator's detail concurrently when
+                true. Defaults to the snapshot records.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return decoded character records and skip build normalization.
+            raw: Set to `True` to skip build normalization. Selection and
+                optional detail requests still apply. Defaults to `False`.
 
         Returns:
-            A list of ``CharacterBuild`` models, or the selected service records
-            when ``raw=True``.
+            An ordered list of [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]
+            models, or the selected record dictionaries when `raw=True`.
+            Either list can be empty.
+
+        Raises:
+            ConfigError: The SKPORT ID, language or requested character ID is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: The roster, required showcase IDs or character
+                details are malformed.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed build data violates a model constraint.
         """
         target = await self.resolve(skport_id, role_id=role_id, server_id=server_id, lang=lang)
         data = await self.raw.detail(target, lang=lang)
@@ -377,28 +530,43 @@ class EndfieldClient:
         lang: str | Language | None = None,
         raw: bool = False,
     ) -> CharacterBuild | dict[str, Any]:
-        """Fetch one operator from a public Endfield game card.
+        """Fetch a public operator by character ID, localized name or index.
+
+        Supply exactly one selector. With `char_id` and `full=True`, the
+        client requests the individual detail directly, bypassing showcase
+        selection. It then reads the card for the player's in-game name
+        only when building a typed result. Other selectors use the card
+        roster first.
 
         Args:
             skport_id: Public SKPORT community ID of the player.
-            char_id: Opaque operator ID returned by SKPORT.
-            name: Localized operator name. Must match one returned operator.
-            index: Zero-based index into the selected roster.
+            char_id: Optional nonempty opaque character ID returned by SKPORT.
+            name: Optional localized name. It must match one operator after
+                Unicode normalization, case folding and trimming.
+            index: Optional zero-based integer position in the selected roster.
             role_id: Endfield role ID to match when supplied.
             server_id: Endfield server ID to match when supplied.
-            showcase_only: Use the configured showcase for roster-based selection.
-            full: Fetch the individual operator detail. Set False to use the
-                snapshot record.
+            showcase_only: Restrict roster selection to showcase order.
+                Defaults to the entire exposed roster.
+            full: Fetch individual operator detail by default. Set `False`
+                to use only the card's snapshot record.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return the selected service record and skip build normalization.
+            raw: Set to `True` to skip build normalization. Defaults to `False`.
 
         Returns:
-            A ``CharacterBuild``, or the selected decoded record when ``raw=True``.
+            A [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]
+            with player identity, or the selected character dictionary
+            when `raw=True`. For a full raw read this is the inner `detail`.
 
         Raises:
-            ConfigError: Exactly one of ``char_id``, ``name``, or ``index`` is
-                required. Ambiguous names and invalid selectors also raise this.
-            TargetNotFound: No public target or operator matches the selection.
+            ConfigError: The number of selectors is wrong, a selector is
+                invalid or ambiguous, or the SKPORT ID or language is invalid.
+            TargetNotFound: The public role is missing or ambiguous, the
+                selected operator is absent, or the index is out of range.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: The roster or character detail cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed build data violates a model constraint.
         """
         if sum(value is not None for value in (char_id, name, index)) != 1:
             raise ConfigError("Supply exactly one of char_id=, name=, or index=")
@@ -440,15 +608,30 @@ class EndfieldClient:
     ) -> PlayerCard | dict[str, Any]:
         """Fetch an Endfield game card using its owner's account token.
 
+        The role comes from the owner's bindings. For a typed card, the
+        client obtains the SKPORT user ID from the owner's credential and
+        normalizes the roster using the same build service as public cards.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return decoded service data and skip build normalization.
+            raw: Set to `True` to skip asset loading and normalization.
+                Defaults to `False`.
 
         Returns:
-            ``PlayerCard`` for the selected role with owner scope, or the decoded
-            card payload when ``raw=True``.
+            A [PlayerCard][skport.games.endfield.models.profile.PlayerCard]
+            with owner scope. With `raw=True`, the original `data` value is
+            returned, normally a card dictionary or `None` for JSON null.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: Binding or card data cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed card data violates a model constraint.
         """
         selected = await self.raw.role_for(token, role=role, lang=lang)
         data = await self.raw.owned_card(token=token, role=selected, lang=lang)
@@ -468,16 +651,32 @@ class EndfieldClient:
     ) -> list[CharacterBuild] | list[dict[str, Any]]:
         """Fetch the operator roster returned to the selected owner.
 
+        Selection includes all operators returned by the owner card,
+        including those outside the public showcase.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
-            full: Fetch the individual detail endpoint for each returned operator.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            full: Fetch each operator's detail concurrently when true.
+                Defaults to the card's snapshot records.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return decoded character records and skip build normalization.
+            raw: Set to `True` to skip build normalization. Optional detail
+                requests still apply. Defaults to `False`.
 
         Returns:
-            A list of ``CharacterBuild`` models in roster order, or decoded
-            character records when ``raw=True``.
+            A list of [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]
+            models in roster order, or character dictionaries when `raw=True`.
+            Either list can be empty.
+
+        Raises:
+            ConfigError: The token, role header, language or requested character
+                ID is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: The roster or character details cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed build data violates a model constraint.
         """
         selected = await self.raw.role_for(token, role=role, lang=lang)
         data = await self.raw.owned_card(token=token, role=selected, lang=lang)
@@ -510,26 +709,42 @@ class EndfieldClient:
     ) -> CharacterBuild | dict[str, Any]:
         """Fetch one operator from the selected owner's Endfield roster.
 
+        Supply exactly one selector. With `char_id` and `full=True`, the
+        client can read the detail directly. It also reads the owner card
+        for the in-game name when returning a model. Other lookups use
+        the owner roster to select the operator.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            char_id: Opaque operator ID returned by SKPORT.
-            name: Localized operator name. Must match one returned operator.
-            index: Zero-based index into the returned owner roster.
-            operator_id: Optional service operator ID for the full detail request.
-                The detail endpoint uses the selected character ID by default.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
-            full: Fetch the individual operator detail. Set False to use the
-                snapshot record.
+            token: Nonempty SKPORT account token belonging to the owner.
+            char_id: Optional nonempty opaque character ID returned by SKPORT.
+            name: Optional localized name. It must match one operator after
+                Unicode normalization, case folding and trimming.
+            index: Optional zero-based integer position in the owner roster.
+            operator_id: Optional nonempty `operatorId` sent for full detail.
+                Defaults to the selected character ID. It cannot be used
+                as the operator selector.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            full: Fetch individual operator detail by default. Set `False`
+                to use only the card's snapshot record.
             lang: Response and model language. Defaults to the configured language.
-            raw: Return the selected service record and skip build normalization.
+            raw: Set to `True` to skip build normalization. Defaults to `False`.
 
         Returns:
-            A ``CharacterBuild``, or the selected decoded record when ``raw=True``.
+            A [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]
+            with owner identity, or the selected character dictionary when
+            `raw=True`. For a full raw read this is the inner `detail`.
 
         Raises:
-            ConfigError: Exactly one of ``char_id``, ``name``, or ``index`` is
-                required. Ambiguous names and invalid selectors also raise this.
-            TargetNotFound: No owner role or operator matches the selection.
+            ConfigError: The number of selectors is wrong, a selector is invalid
+                or ambiguous, `operator_id` is empty, or the token, role header
+                or language is invalid.
+            TargetNotFound: The owner role is missing or ambiguous, the selected
+                operator is absent, or the index is out of range.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: The roster or character detail cannot be decoded.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Typed build data violates a model constraint.
         """
         if sum(value is not None for value in (char_id, name, index)) != 1:
             raise ConfigError("Supply exactly one of char_id=, name=, or index=")
@@ -574,6 +789,9 @@ class EndfieldClient:
     ) -> LiveStatus:
         """Fetch the resource and activity state exposed by a public game card.
 
+        This reads the card snapshot directly. Resource values retain any
+        overflow reported by the service and do not advance with local time.
+
         Args:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
@@ -581,8 +799,16 @@ class EndfieldClient:
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``LiveStatus`` with available resource meters, recovery timestamps,
-            and activity state.
+            A [LiveStatus][skport.games.endfield.models.progress.LiveStatus]
+            with resource meters, recovery times and activity state. Missing
+            meter sections yield `None` for the corresponding fields.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: Binding data, numeric values or timestamps are malformed.
+            pydantic.ValidationError: A resource meter violates its constraints.
         """
         from skport.games.endfield.clean.progress import build_live_status
 
@@ -598,14 +824,26 @@ class EndfieldClient:
     ) -> LiveStatus:
         """Fetch resource and activity state for the selected Endfield owner.
 
+        The client reads the owner's card directly and skips roster
+        normalization and asset loading.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``LiveStatus`` with resource meters, recovery timestamps, and activity
-            state from the authenticated game card.
+            A [LiveStatus][skport.games.endfield.models.progress.LiveStatus]
+            with the owner's identity and available resource readings,
+            including overflow and service-provided recovery times.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: Binding data, numeric values or timestamps are malformed.
+            pydantic.ValidationError: A resource meter violates its constraints.
         """
         from skport.games.endfield.clean.progress import build_live_status
 
@@ -631,8 +869,17 @@ class EndfieldClient:
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``FactoryState`` with available region and area progress,
-            settlements, Dijiang cabins, and crew.
+            A [FactoryState][skport.games.endfield.models.world.FactoryState]
+            with each reported region, settlement, exploration counter,
+            Dijiang cabin and crew assignment from the card snapshot.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: Binding data, numeric values or timestamps are malformed.
+            pydantic.ValidationError: The regional or cabin data violates a
+                model constraint.
         """
         from skport.games.endfield.clean.world import build_factory_state
 
@@ -649,6 +896,9 @@ class EndfieldClient:
     ) -> MonumentState:
         """Fetch the player's public Monument records.
 
+        The client combines the Monument endpoint with the card roster to
+        supply team names, artwork and available progression information.
+
         Args:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
@@ -656,8 +906,17 @@ class EndfieldClient:
             lang: Response and model language. Defaults to the configured language.
 
         Returns:
-            ``MonumentState`` with available events, stage completions, medals,
-            and teams enriched by the exposed operator roster.
+            A [MonumentState][skport.games.endfield.models.endgame.MonumentState]
+            with events, medals, stages and teams. A clear flag can be
+            present even when a detailed best run is unavailable.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: The roster, numeric values or timestamps are malformed.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Build or report data violates a model constraint.
         """
         from skport.games.endfield.clean.endgame import build_monument_report
 
@@ -682,6 +941,10 @@ class EndfieldClient:
     ) -> ContractState:
         """Fetch the player's public Contingency Contract records.
 
+        The client combines the contract endpoint with the exposed roster
+        for team details. To request one contract by ID, use
+        [crisis_contract][skport.games.endfield.api.EndfieldRawAPI.crisis_contract].
+
         Args:
             skport_id: Public SKPORT community ID of the player.
             role_id: Endfield role ID to match when supplied.
@@ -689,8 +952,17 @@ class EndfieldClient:
             lang: Response and model language. Defaults to the configured language.
 
         Returns:
-            ``ContractState`` with available contracts, stage runs, modifiers,
-            and teams enriched by the exposed operator roster.
+            A [ContractState][skport.games.endfield.models.endgame.ContractState]
+            with available contracts, runs, modifiers and teams. The first
+            contract is also available as `current`, or `None` for an empty list.
+
+        Raises:
+            ConfigError: The SKPORT ID or response language is invalid.
+            TargetNotFound: The visible binding is missing or ambiguous.
+            PrivacyError: SKPORT reports that the requested data is hidden.
+            DecodeError: The roster, numeric values or timestamps are malformed.
+            SkportError: A build fails under `MissingAssetPolicy.RAISE`.
+            pydantic.ValidationError: Build or report data violates a model constraint.
         """
         from skport.games.endfield.clean.endgame import build_contract_report
 
@@ -717,23 +989,36 @@ class EndfieldClient:
     ) -> PullHistory:
         """Fetch or refresh the selected owner's pull history.
 
+        [PullHistoryAPI.history][skport.games.endfield.pulls.PullHistoryAPI.history]
+        follows the character and weapon streams. Saved observations are
+        preserved if a previous sequence falls outside the service window.
+        Check `issues` for gaps before interpreting pity counters.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
-            since: Previous history for this owner and role to extend. Use
-                either ``since`` or ``after``.
-            after: Exclusive, timezone-aware cutoff for pull times.
+            since: Optional previous history for this SKPORT user, role
+                and server. It is copied before merging, leaving the input
+                unchanged. Mutually exclusive with `after`.
+            after: Optional exclusive, timezone-aware cutoff for pull times.
             featured_items: Optional verified featured item IDs keyed by
-                ``(stream.key, banner_id, pool_version)``.
+                `(stream.key, banner_id, pool_version)`. Supplied entries
+                replace matching values from the saved history.
 
         Returns:
-            ``PullHistory`` with observed records, stream checkpoints, and
-            coverage and pity information supported by the available data.
+            A [PullHistory][skport.games.endfield.models.pulls.PullHistory]
+            with deduplicated records ordered newest first, stream checkpoints,
+            totals and pity observations. `complete_history` stays false.
 
         Raises:
-            ConfigError: Both history inputs are supplied, the cutoff lacks a
-                timezone, or the saved history belongs to another account or role.
+            ConfigError: The token, role header or language is invalid, both
+                boundaries are given, the cutoff lacks a timezone, or the
+                saved history has a different owner or missing record IDs.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: A pool, record, timestamp or page continuation is malformed.
         """
         return await self.raw.pulls.history(
             token=token, role=role, lang=lang, since=since, after=after, featured_items=featured_items
@@ -746,11 +1031,17 @@ class EndfieldClient:
 
         Args:
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime in seconds. Defaults to 3600. Pass `None`
+                for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiCatalogTree`` with localized categories, subcategories, and
-            their published filters.
+            A [WikiCatalogTree][skport.games.endfield.models.wiki_catalog.WikiCatalogTree]
+            with localized categories, subcategories and filters in service order.
+            Use the category keys with `wiki_catalog()` to list articles.
+
+        Raises:
+            ConfigError: The language or cache lifetime is invalid.
+            DecodeError: The catalog or category artwork cannot be decoded.
         """
         from skport.games.endfield.clean.wiki import wiki_categories
 
@@ -769,14 +1060,22 @@ class EndfieldClient:
         """List the articles in a localized wiki category.
 
         Args:
-            type_sub_id: Subcategory ID. Omit to list the entire main category.
-            type_main_id: Main category ID. Defaults to 1, Endfield Database.
+            type_sub_id: Optional subcategory ID, such as 1 for operators
+                or 2 for weapons under the default main category.
+            type_main_id: Main category ID. Defaults to 1 for Endfield Database.
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime in seconds. Defaults to 3600. Pass `None`
+                for 60 seconds or zero to bypass the cache.
 
         Returns:
-            A list of ``WikiSummary`` records with article IDs, names, artwork,
-            and game associations when the catalog provides them.
+            A list of [WikiSummary][skport.games.endfield.models.wiki.WikiSummary]
+            records flattened across the returned categories. The list may
+            be empty. Use a summary's `id` for `wiki_item()`.
+
+        Raises:
+            ConfigError: The language or cache lifetime is invalid.
+            DecodeError: The catalog, article IDs, timestamps or artwork
+                cannot be decoded.
         """
         from skport.games.endfield.clean.wiki import wiki_catalog
 
@@ -796,15 +1095,22 @@ class EndfieldClient:
         """Search published wiki articles using the service's search results.
 
         Args:
-            keyword: Search text in the requested language.
-            category: Optional ``(main_type_id, type_sub_id)`` filter applied
-                locally to the returned matches.
+            keyword: Search text in the requested language. Surrounding
+                whitespace is removed before the request.
+            category: Optional `(main_type_id, type_sub_id)` pair used
+                locally to filter the returned matches.
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime in seconds. Defaults to 3600. Pass `None`
+                for 60 seconds or zero to bypass the cache.
 
         Returns:
-            A list of ``WikiSummary`` matches in service order. An empty or
-            whitespace-only keyword returns an empty list.
+            A list of [WikiSummary][skport.games.endfield.models.wiki.WikiSummary]
+            matches in service order. A blank keyword returns an empty list
+            without a request.
+
+        Raises:
+            ConfigError: A nonblank search uses an invalid language or TTL.
+            DecodeError: The result list or article metadata is malformed.
         """
         from skport.games.endfield.clean.wiki import wiki_search
 
@@ -828,16 +1134,22 @@ class EndfieldClient:
 
         Args:
             ids: Collection of nonempty wiki article IDs as strings or integers.
-                Duplicate IDs are requested once.
+                IDs are trimmed, converted to strings and deduplicated in
+                encounter order. An empty collection sends no requests.
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime per batch in seconds. Defaults to 3600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiBatchResult`` with summaries keyed by article ID, category
-            metadata, and the IDs omitted by the endpoint.
+            A [WikiBatchResult][skport.games.endfield.models.wiki_catalog.WikiBatchResult]
+            with summaries keyed by article ID, category metadata and
+            `missing_ids` for articles omitted by the service.
 
         Raises:
-            ConfigError: The collection or one of its article IDs is invalid.
+            ConfigError: A bare string or bytes object was supplied, an ID is
+                blank, boolean or unsupported, or the language or TTL is invalid.
+            DecodeError: A response map is malformed, a key disagrees with its
+                article ID or summary metadata cannot be decoded.
         """
         from skport.games.endfield.clean.wiki import wiki_batch
 
@@ -867,15 +1179,27 @@ class EndfieldClient:
     ) -> WikiIndex:
         """Build an index of wiki articles and their game associations.
 
+        Catalogs are requested concurrently. Each catalog's `SkportError`
+        becomes an issue on the index, allowing successful categories to
+        remain available. Errors in the initial category discovery propagate.
+
         Args:
-            categories: Optional collection of ``(main_type_id, type_sub_id)``
-                pairs. Omit to discover and index all main categories.
+            categories: Optional collection of `(main_type_id, type_sub_id)`
+                pairs. Duplicates are requested once. Omit to discover all
+                main categories with decimal keys. An empty collection
+                requests none.
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime per request in seconds. Defaults to 3600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiIndex`` keyed by article ID, with category-scoped game ID
-            lookup and issues for category requests that failed.
+            A [WikiIndex][skport.games.endfield.models.wiki_catalog.WikiIndex]
+            keyed by article ID. `by_game_id()` finds matches within a
+            category. Inspect `issues` for failed catalog reads.
+
+        Raises:
+            ConfigError: The language is invalid or discovery uses an invalid TTL.
+            SkportError: The initial category tree request or decoding fails.
         """
         locale = self._language(lang)
         selections: list[tuple[int, int | None]]
@@ -914,17 +1238,22 @@ class EndfieldClient:
         Args:
             item_id: Wiki article ID from the catalog or search.
             lang: Wiki language. Defaults to the configured language.
-            index: Optional summaries keyed by wiki article ID for resolving
-                inline item links.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            index: Optional [WikiSummary][skport.games.endfield.models.wiki.WikiSummary]
+                mapping keyed by article ID, such as `wiki_index_result.items`.
+                Matching entries resolve inline item references locally.
+            ttl: Cache lifetime in seconds. Defaults to 3600. Pass `None`
+                for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiPage`` with article metadata, ordered sections, media, tables,
-            lists, and any parsing issues.
+            A [WikiPage][skport.games.endfield.models.wiki.WikiPage] with
+            article metadata, ordered sections, media, tables, lists and
+            any parsing issues.
 
         Raises:
-            WikiNotFound: The service has no article for this ID and language.
-            DecodeError: The returned article is malformed.
+            ConfigError: The language or cache lifetime is invalid.
+            WikiNotFound: The response explicitly contains a null `item`.
+            DecodeError: The article lacks its ID or required metadata
+                cannot be decoded.
         """
         from skport.games.endfield.clean.wiki import wiki_page
 
@@ -951,20 +1280,28 @@ class EndfieldClient:
     ) -> WikiOperatorReference:
         """Fetch a published operator reference from the wiki.
 
+        The result describes the published article, independently of
+        owned builds and calculated character stats.
+
         Args:
             item_id: Wiki article ID in the Operators category.
             lang: Wiki language. Defaults to the configured language.
-            fallback_lang: Language to try if the requested article is absent.
-                Existing partial translations are returned in their own language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            fallback_lang: Optional different language to try once on
+                `WikiNotFound`. Existing partial translations are preserved.
+            ttl: Cache lifetime per request in seconds. Defaults to 3600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiOperatorReference`` with profile fields, artwork, published
-            base stats by level, and skill metrics by rank when available.
+            A [WikiOperatorReference][skport.games.endfield.models.wiki_operator.WikiOperatorReference]
+            with profile fields, artwork, published base stats by level and
+            skill metrics by rank when available.
+            Compare `requested_locale` and `summary.locale` to check the language.
 
         Raises:
-            ConfigError: The article is outside the Operators category.
-            WikiNotFound: The article is unavailable in the selected language.
+            ConfigError: The article is outside the Operators category, or
+                a requested language or TTL is invalid.
+            WikiNotFound: The article is absent in all attempted languages.
+            DecodeError: The article metadata cannot be decoded.
         """
         from skport.games.endfield.clean.wiki_operator import wiki_operator
 
@@ -982,21 +1319,29 @@ class EndfieldClient:
     ) -> WikiUpgradeGuide:
         """Fetch an operator's published upgrade steps and material costs.
 
+        If the article references materials, a batch lookup adds summaries
+        in the article's language when known. Missing summaries and optional
+        lookup failures are recorded in `issues`.
+
         Args:
             item_id: Wiki article ID in the Operators category.
             lang: Wiki language. Defaults to the configured language.
-            fallback_lang: Language to try if the requested article is absent.
-                Existing partial translations are returned in their own language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            fallback_lang: Optional different language to try once on
+                `WikiNotFound`. Existing partial translations are preserved.
+            ttl: Cache lifetime per request in seconds. Defaults to 3600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiUpgradeGuide`` with selectable steps, published cost options,
-            source cells, and localized material summaries where available.
-            Use ``total()`` to sum selected steps and identify unpriced costs.
+            A [WikiUpgradeGuide][skport.games.endfield.models.wiki_upgrade.WikiUpgradeGuide]
+            with selectable steps, published cost options, source cells and
+            available material summaries. Use `total()` to sum selected
+            steps and identify costs that remain unpriced.
 
         Raises:
-            ConfigError: The article is outside the Operators category.
-            WikiNotFound: The article is unavailable in the selected language.
+            ConfigError: The article is outside the Operators category, or
+                a requested language or TTL is invalid.
+            WikiNotFound: The article is absent in all attempted languages.
+            DecodeError: The article metadata cannot be decoded.
         """
         from skport.games.endfield.clean.wiki_upgrade import wiki_upgrade_guide
 
@@ -1031,14 +1376,18 @@ class EndfieldClient:
         Args:
             item_id: Wiki article ID of the material.
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
+            ttl: Cache lifetime in seconds. Defaults to 3600. Pass `None`
+                for 60 seconds or zero to bypass the cache.
 
         Returns:
-            ``WikiMaterial`` with available acquisition and usage sections,
-            documented recipes, and any parsing issues.
+            A [WikiMaterial][skport.games.endfield.models.wiki.WikiMaterial]
+            with acquisition and usage sections, recipes and parsing issues.
+            Unrecognized section headings can leave these lists empty.
 
         Raises:
+            ConfigError: The language or cache lifetime is invalid.
             WikiNotFound: The article is unavailable in the selected language.
+            DecodeError: The article metadata cannot be decoded.
         """
         from skport.games.endfield.clean.wiki import wiki_material
 
@@ -1051,12 +1400,21 @@ class EndfieldClient:
 
         Args:
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
-            enrich: Resolve blank item names from their linked wiki articles.
+            ttl: Cache lifetime per request in seconds. Defaults to 600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
+            enrich: By default, look up missing names for items with links
+                to operator articles. Pass `False` to skip this extra lookup.
 
         Returns:
-            A list of ``Banner`` models with featured characters, available
-            regional pool windows, and any enrichment issues.
+            A list of [Banner][skport.games.endfield.models.banners.Banner]
+            models with listed operators and available regional schedules.
+            Failed lookups or missing summaries appear in each affected
+            banner's `issues`. The list may be empty.
+
+        Raises:
+            ConfigError: The language or cache lifetime is invalid.
+            DecodeError: The listing, banner ID, artwork or timestamps are invalid.
+            pydantic.ValidationError: Banner data violates a model constraint.
         """
         return await self._wiki_banners("character", self._language(lang), ttl, enrich)
 
@@ -1067,12 +1425,21 @@ class EndfieldClient:
 
         Args:
             lang: Wiki language. Defaults to the configured language.
-            ttl: Cache lifetime in seconds. Use 0 to bypass the cache.
-            enrich: Resolve blank item names from their linked wiki articles.
+            ttl: Cache lifetime per request in seconds. Defaults to 600.
+                Pass `None` for 60 seconds or zero to bypass the cache.
+            enrich: By default, look up missing names for items with links
+                to weapon articles. Pass `False` to skip this extra lookup.
 
         Returns:
-            A list of ``Banner`` models with featured weapons, available
-            regional pool windows, and any enrichment issues.
+            A list of [Banner][skport.games.endfield.models.banners.Banner]
+            models with listed weapons and available regional schedules.
+            Failed lookups or missing summaries appear in each affected
+            banner's `issues`. The list may be empty.
+
+        Raises:
+            ConfigError: The language or cache lifetime is invalid.
+            DecodeError: The listing, banner ID, artwork or timestamps are invalid.
+            pydantic.ValidationError: Banner data violates a model constraint.
         """
         return await self._wiki_banners("weapon", self._language(lang), ttl, enrich)
 
@@ -1083,7 +1450,9 @@ class EndfieldClient:
 
         fetch = self.raw.char_banners if kind == "character" else self.raw.weapon_banners
         result = banners(await fetch(lang=locale, ttl=ttl), kind=kind, preferred=self.config.icon_source)
-        targets = [(banner, item) for banner in result for item in banner.items if item.wiki_id and not item.name]
+        targets = [
+            (banner, item) for banner in result for item in banner.items if item.wiki_id and not item.name
+        ]
         if enrich and targets:
             try:
                 batch = await self.wiki_items(
@@ -1097,7 +1466,11 @@ class EndfieldClient:
                 sub_id = "1" if kind == "character" else "2"
                 for banner, item in targets:
                     summary = batch.items.get(item.wiki_id or "")
-                    if summary and (summary.main_type_id, summary.sub_type_id) == ("1", sub_id) and summary.name:
+                    if (
+                        summary
+                        and (summary.main_type_id, summary.sub_type_id) == ("1", sub_id)
+                        and summary.name
+                    ):
                         item.name = summary.name
                     else:
                         banner.issues.append(
@@ -1116,7 +1489,14 @@ class EndfieldClient:
             lang: Response language. Defaults to the configured language.
 
         Returns:
-            ``EnumCatalog`` with available enum keys, labels, and artwork.
+            An [EnumCatalog][skport.games.endfield.models.reference.EnumCatalog]
+            grouping stable keys with localized labels and available icons.
+            Use `label(group, key)` to look up one entry.
+
+        Raises:
+            ConfigError: The language is unsupported or the API is closed.
+            DecodeError: The enum response is missing its group mapping.
+            pydantic.ValidationError: An enum icon violates URL validation.
         """
         locale = self._language(lang)
         return enum_catalog(await self.raw.enums(lang=locale), locale, self.config.icon_source)
@@ -1128,28 +1508,46 @@ class EndfieldClient:
             lang: Bulletin language. Defaults to the configured language.
 
         Returns:
-            A list of ``Notice`` models with localized bulletin text and
-            available artwork and links.
+            A list of [Notice][skport.games.endfield.models.reference.Notice]
+            models in bulletin order, with plain text extracted from HTML,
+            available links and publication times. The list may be empty.
+
+        Raises:
+            ConfigError: The language is unsupported or the API is closed.
+            DecodeError: The story list, content or timestamps are malformed.
+            APIError: The bulletin service returns an unsuccessful response.
         """
         locale = self._language(lang)
         return notices(await self.raw.news(lang=locale), locale)
 
     @overload
     async def attendance(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[True] = True,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[True] = True,
     ) -> dict[str, Any]: ...
 
     @overload
     async def attendance(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[False],
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[False],
     ) -> AttendanceStatus: ...
 
     @overload
     async def attendance(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: bool,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: bool,
     ) -> AttendanceStatus | dict[str, Any]: ...
 
     async def attendance(
@@ -1162,35 +1560,63 @@ class EndfieldClient:
     ) -> AttendanceStatus | dict[str, Any]:
         """Fetch the selected owner's daily attendance calendar.
 
+        This read makes no reward claim. Use `check_in()` for that action.
+        With caching enabled, the calendar can be reused for 60 seconds.
+        To check an uncertain claim, call
+        [raw.attendance][skport.games.endfield.api.EndfieldRawAPI.attendance]
+        with `ttl=0` for a fresh calendar.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
-            raw: Return decoded service data by default. Set False for a model.
+            raw: Defaults to `True`. Pass `False` to normalize the calendar.
 
         Returns:
-            The decoded calendar payload, or ``AttendanceStatus`` with
-            available signed days and rewards when ``raw=False``.
+            By default, the decoded `data` value, normally a calendar
+            dictionary or `None` for JSON null. With `raw=False`,
+            an [AttendanceStatus][skport.games.endfield.models.attendance.AttendanceStatus]
+            provides monthly and first-time reward slots, reward metadata
+            and the independent `has_today` flag.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: The binding or typed calendar data is malformed.
         """
         data = await self.raw.attendance(token=token, role=role, lang=lang)
         return data if raw else attendance_status(data, self.config.icon_source)
 
     @overload
     async def check_in(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[True] = True,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[True] = True,
     ) -> dict[str, Any]: ...
 
     @overload
     async def check_in(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[False],
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[False],
     ) -> CheckInResult: ...
 
     @overload
     async def check_in(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: bool,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: bool,
     ) -> CheckInResult | dict[str, Any]: ...
 
     async def check_in(
@@ -1203,38 +1629,68 @@ class EndfieldClient:
     ) -> CheckInResult | dict[str, Any]:
         """Submit one daily attendance claim for the selected owner role.
 
+        This changes account state. The claim POST is sent once without
+        automatic retries. Success invalidates cached reads scoped to the
+        owner token. If the outcome is uncertain, check the calendar with
+        `await client.endfield.raw.attendance(token=token, role=role, ttl=0)`
+        before submitting another claim.
+
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
-            raw: Return decoded service data by default. Set False for a model.
+            raw: Defaults to `True`. Pass `False` to normalize reward metadata.
 
         Returns:
-            The decoded claim response, or ``CheckInResult`` with the returned
-            rewards when ``raw=False``.
+            By default, the decoded `data` value, normally a claim
+            dictionary or `None` for JSON null. With `raw=False`, a
+            [CheckInResult][skport.games.endfield.models.attendance.CheckInResult]
+            preserves award order and available reward metadata.
 
         Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
             AlreadyCheckedIn: The service reports an existing daily claim.
+            DecodeError: Binding or claim data cannot be decoded. A typed
+                conversion can fail after the service has accepted a claim.
+            NetworkError: A transport failure interrupts the request.
         """
         data = await self.raw.check_in(token=token, role=role, lang=lang)
         return data if raw else check_in_result(data, self.config.icon_source)
 
     @overload
     async def inventory(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[True] = True, enrich: bool = False,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[True] = True,
+        enrich: bool = False,
     ) -> dict[str, Any]: ...
 
     @overload
     async def inventory(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: Literal[False], enrich: bool = False,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: Literal[False],
+        enrich: bool = False,
     ) -> Inventory: ...
 
     @overload
     async def inventory(
-        self, token: str, *, role: Role | str | None = None,
-        lang: str | Language | None = None, raw: bool, enrich: bool = False,
+        self,
+        token: str,
+        *,
+        role: Role | str | None = None,
+        lang: str | Language | None = None,
+        raw: bool,
+        enrich: bool = False,
     ) -> Inventory | dict[str, Any]: ...
 
     async def inventory(
@@ -1249,16 +1705,28 @@ class EndfieldClient:
         """Fetch the operators, weapons, gear, and tacticals owned by an Endfield role.
 
         Args:
-            token: SKPORT account token belonging to the owner.
-            role: Optional owner ``Role`` or ``3_<roleId>_<serverId>`` header.
+            token: Nonempty SKPORT account token belonging to the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
             lang: Response language. Defaults to the configured language.
-            raw: Return decoded service data by default. Set False for a model.
-            enrich: For typed output, fill available display metadata using
-                the owner's card and wiki summaries.
+            raw: Defaults to `True`. Pass `False` to normalize the inventory.
+            enrich: For typed output, request the owner's card with the supplied
+                token and use the viewer pool for operator and weapon catalogs
+                and additional wiki summaries. Defaults to `False`. Ignored
+                in raw mode.
 
         Returns:
-            The decoded inventory payload, or ``Inventory`` with the reported
-            ownership, counts, progression, and any enrichment issues.
+            By default, the decoded `data` value, normally an inventory
+            dictionary or `None` for JSON null. With `raw=False`,
+            an [Inventory][skport.games.endfield.models.inventory.Inventory]
+            provides reported ownership, counts and progression. Optional
+            lookup failures are recorded in `issues`.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: No unique role matches the owner's bindings.
+            AuthError: SKPORT rejects the owner's credentials.
+            DecodeError: The binding or typed inventory data is malformed.
         """
         if raw:
             return await self.raw.inventory(token=token, role=role, lang=lang)
@@ -1298,7 +1766,12 @@ class EndfieldClient:
             except SkportError as exc:
                 result.issues.append(_optional_lookup_issue("wiki_batch", exc))
         return enrich_inventory(
-            result, self.config.icon_source, lang=locale, owner_card=owner_card, catalog=catalog, summaries=summaries
+            result,
+            self.config.icon_source,
+            lang=locale,
+            owner_card=owner_card,
+            catalog=catalog,
+            summaries=summaries,
         )
 
     async def _owner_target(self, token: str, role: Role) -> Target:

@@ -45,6 +45,7 @@ STAT_LABELS = {
     61: "Damage Against Staggered",
     87: "Arts Intensity",
 }
+"""English fallback labels keyed by numeric property ID."""
 STAT_ICONS = {
     39: "Str",
     40: "Agi",
@@ -57,6 +58,7 @@ STAT_ICONS = {
     54: "NaturalDamageIncrease",
     55: "EtherDamageIncrease",
 }
+"""Canonical Enka icon stems available for supported attributes and damage types."""
 GROUP_LABELS = {
     frozenset({52, 53}): "Cryo & Electric Damage",
     frozenset({51, 54}): "Heat & Nature Damage",
@@ -64,15 +66,34 @@ GROUP_LABELS = {
     frozenset({28, 32, 33}): "All Skill Damage",
     frozenset({4, 5, 6, 7, 48, 60}): "Damage Taken",
 }
+"""Fallback display labels for stat lines containing multiple property IDs."""
 
 
 def stat_name(stat_id: int, labels: dict[str, str] | None = None) -> str:
-    """Use localized ID metadata when available, retaining unknown properties."""
+    """Select a human-readable name for a property.
+
+    Args:
+        stat_id: Numeric Enka property ID.
+        labels: Optional localized overrides keyed by stringified ID.
+
+    Returns:
+        A nonempty override, the English label or `Stat <id>` for unknown IDs.
+    """
     return (labels or {}).get(str(stat_id)) or STAT_LABELS.get(stat_id, f"Stat {stat_id}")
 
 
 def modifier_unit(stat_id: int, formula: str) -> StatUnit:
-    """Describe a contribution's unit separately from the final stat's unit."""
+    """Determine how to display a single modifier before aggregation.
+
+    Args:
+        stat_id: Numeric property ID used for additive stages.
+        formula: Stage applied to this modifier.
+
+    Returns:
+        A [StatUnit][skport.games.endfield.models.stats.StatUnit]. Base
+        multipliers use fractions, final multipliers use factors and other
+        stages follow the property's unit.
+    """
     if formula == "BaseMultiplier":
         return StatUnit.FRACTION
     if formula == "BaseFinalMultiplier":
@@ -86,7 +107,24 @@ def stat_modifier(
     formula: str,
     avatar: dict[str, Any] | None = None,
 ) -> StatModifier:
-    """Expand main/sub identities while preserving each formula and value."""
+    """Normalize one property modifier and its formula-specific unit.
+
+    Args:
+        stat_id: Integer ID or decimal ID string, including placeholders 10000 and 10001.
+        value: Input amount before aggregation.
+        formula: Formula stage to preserve with the amount.
+        avatar: Optional canonical row providing main and secondary attribute
+            IDs. Placeholders are preserved when this is absent.
+
+    Returns:
+        A [StatModifier][skport.games.endfield.models.stats.StatModifier] for
+        presentation in a skill, talent or equipment line.
+
+    Raises:
+        ValueError: An ID cannot be converted to an integer.
+        KeyError: The supplied avatar lacks either attribute ID.
+        ValidationError: The amount fails numeric validation.
+    """
     key = int(stat_id)
     if avatar is not None:
         key = {10000: int(avatar["MainAttrId"]), 10001: int(avatar["SubAttrId"])}.get(key, key)
@@ -98,7 +136,22 @@ def build_stats(
     preferred: ImageSource,
     labels: dict[str, str] | None = None,
 ) -> StatBlock:
-    """Build a serializable property dictionary with contribution evidence."""
+    """Attach names, icons and source identifiers to a calculated sheet.
+
+    Args:
+        result: Calculation output with a unit for every reported property.
+        preferred: Image provider preference for attribute icons.
+        labels: Optional localized overrides keyed by stringified property ID.
+
+    Returns:
+        A [StatBlock][skport.games.endfield.models.stats.StatBlock] retaining
+        every calculated property and its ordered contribution history.
+
+    Raises:
+        KeyError: A property lacks its corresponding unit.
+        ValueError: A supplied unit is unknown.
+        ValidationError: A normalized value or contribution fails validation.
+    """
     values = {}
     for stat_id, amount in result.values.items():
         icon = STAT_ICONS.get(stat_id)

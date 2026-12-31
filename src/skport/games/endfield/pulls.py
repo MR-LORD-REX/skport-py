@@ -40,9 +40,29 @@ _BannerKey = tuple[str, str, int | None]
 
 
 class PullHistoryAPI:
-    """Keep record credentials in RAM and serialize all account-bound requests."""
+    """Read owner-specific pull pages and synchronize normalized histories.
+
+    Access this service through `client.endfield.raw.pulls`. Each record
+    request holds a lease for the explicit owner. The shared API reuses
+    in-memory record credentials for up to ten minutes per account, role
+    and server. If the page request rejects a record credential, the
+    service discards it and retries once for the same owner.
+
+    Use `history()` for validated records and coverage information. The
+    individual page methods expose the service's decoded `data` value.
+
+    Attributes:
+        endfield: Raw Endfield endpoint group used to verify the role.
+        api: Shared SKPORT API that owns the request and credential state.
+    """
 
     def __init__(self, endfield: EndfieldRawAPI) -> None:
+        """Share the raw endpoint group's API and in-memory record cache.
+
+        Args:
+            endfield: Existing [EndfieldRawAPI][skport.games.endfield.api.EndfieldRawAPI]
+                for the account pool.
+        """
         self.endfield = endfield
         self.api = endfield.api
         self._tokens: dict[tuple[str, str, str], tuple[float, str]] = self.api._credential_cache
@@ -108,7 +128,9 @@ class PullHistoryAPI:
         """Read one page within an owner lease, renewing rejected record tokens once."""
         language = parse_language(lang or self.api.config.lang)
         owner = await self.endfield.role_for(token, role=role, lang=language)
-        return await self._owned_page(path, token=token, owner=owner, language=language, parameters=parameters)
+        return await self._owned_page(
+            path, token=token, owner=owner, language=language, parameters=parameters
+        )
 
     async def _owned_page(
         self, path: str, *, token: str, owner: Role, language: Language, parameters: dict[str, str]
@@ -140,7 +162,11 @@ class PullHistoryAPI:
         return (hashlib.sha256(token.encode()).hexdigest(), owner.role_id, owner.server_id)
 
     def clear(self) -> None:
-        """Drop retained pull-history tokens when the owning API closes."""
+        """Forget cached record credentials for every role on the shared API.
+
+        The next page request obtains a new record credential. Saved histories
+        and the pool's SKPORT login credentials are unaffected.
+        """
         self._tokens.clear()
 
     async def character_pulls(
@@ -152,7 +178,28 @@ class PullHistoryAPI:
         role: Role | str | None = None,
         lang: str | Language | None = None,
     ) -> Any:
-        """Fetch one character record page for the supplied owner's banner."""
+        """Read a single character pull page for one owner and pool type.
+
+        Args:
+            token: Nonempty SKPORT account token for the owner.
+            pool_type: Service pool type, defaulting to
+                `E_CharacterGachaPoolType_Special`.
+            seq_id: Last row's `seqId` from the preceding page. The empty
+                default starts at the newest page.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            lang: SKPORT language or alias. Defaults to the API language.
+
+        Returns:
+            Decoded page data, normally a dictionary with `list` and
+            `hasMore`. Rows retain the service's original fields.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: A response envelope or record authorization is malformed.
+        """
         parameters = {"pool_type": pool_type}
         if seq_id:
             parameters["seq_id"] = seq_id
@@ -165,7 +212,24 @@ class PullHistoryAPI:
         role: Role | str | None = None,
         lang: str | Language | None = None,
     ) -> Any:
-        """Fetch the owner's raw weapon pool list."""
+        """Discover which weapon pools can be queried for an owner.
+
+        Args:
+            token: Nonempty SKPORT account token for the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            lang: SKPORT language or alias. Defaults to the API language.
+
+        Returns:
+            Decoded pool data. `history()` accepts a list or a dictionary
+            with a `list` field. Use each row's `poolId` for `weapon_pulls()`.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: A response envelope or record authorization is malformed.
+        """
         return await self._page(ep.WEAPON_POOLS, token=token, role=role, lang=lang, parameters={})
 
     async def weapon_pulls(
@@ -177,7 +241,28 @@ class PullHistoryAPI:
         role: Role | str | None = None,
         lang: str | Language | None = None,
     ) -> Any:
-        """Fetch one weapon record page for the supplied owner's pool."""
+        """Read a single weapon pull page for a discovered pool.
+
+        Args:
+            token: Nonempty SKPORT account token for the owner.
+            pool_id: Nonempty service pool ID from `weapon_pools()`.
+            seq_id: Last row's `seqId` from the preceding page. The empty
+                default starts at the newest page.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            lang: SKPORT language or alias. Defaults to the API language.
+
+        Returns:
+            Decoded page data, normally a dictionary with `list` and
+            `hasMore`. An empty list is a valid observation.
+
+        Raises:
+            ConfigError: The pool ID is empty or the token, role header or
+                language is invalid.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: A response envelope or record authorization is malformed.
+        """
         if not pool_id:
             raise ConfigError("pool_id must not be empty")
         parameters = {"pool_id": pool_id}
@@ -186,7 +271,29 @@ class PullHistoryAPI:
         return await self._page(ep.WEAPON_PULLS, token=token, role=role, lang=lang, parameters=parameters)
 
     async def iter_character_pages(self, *, token: str, **kwargs: Any) -> AsyncIterator[Any]:
-        """Yield raw pages and reject a repeated or absent continuation cursor."""
+        """Iterate asynchronously from the newest character page to the last.
+
+        Each page is yielded before its continuation is checked. When
+        `hasMore` is true the iterator uses the final row's `seqId` for
+        the next request.
+
+        Args:
+            token: Nonempty SKPORT account token for the owner.
+            **kwargs: Optional `pool_type`, `role` and `lang` arguments to
+                [character_pulls][skport.games.endfield.pulls.PullHistoryAPI.character_pulls].
+                The iterator manages `seq_id` itself.
+
+        Yields:
+            One decoded page dictionary at a time, including the final page.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: A required continuation cursor is missing or repeats,
+                or the service response cannot be decoded.
+            TypeError: An unsupported keyword or an explicit `seq_id` was passed.
+        """
         cursor = ""
         seen: set[str] = set()
         while True:
@@ -211,7 +318,46 @@ class PullHistoryAPI:
         after: datetime | None = None,
         featured_items: Mapping[_BannerKey, Collection[str]] | None = None,
     ) -> PullHistory:
-        """Fetch visible owner records or resume a saved history by stream."""
+        """Read the available pull history or update a previous observation.
+
+        The service queries Special, Standard, Beginner, Joint and Rerun
+        character streams and each discovered weapon pool. It pages back to
+        a saved sequence, an exclusive time boundary or the end of available
+        data. A missing overlap with a valid saved checkpoint adds a
+        `pull_history_gap` issue and preserves the old observations.
+
+        Args:
+            token: Nonempty SKPORT account token for the owner.
+            role: Owner `Role` or `3_<roleId>_<serverId>` header. Omit for
+                automatic selection from the owner's bindings.
+            lang: SKPORT language or alias. Defaults to the API language.
+            since: Optional [PullHistory][skport.games.endfield.models.pulls.PullHistory]
+                for the same SKPORT user, role and server. Its records and
+                checkpoints are copied before merging. Mutually exclusive
+                with `after`.
+            after: Optional timezone-aware cutoff. Only pulls strictly later
+                than this instant are included.
+            featured_items: Optional verified item IDs keyed by
+                `(stream.key, banner_id, pool_version)`. Supplied entries
+                override the matching IDs from `since`. Only paid six-star
+                draws can establish receipt of a featured item.
+
+        Returns:
+            A new [PullHistory][skport.games.endfield.models.pulls.PullHistory]
+            with records ordered newest first and deduplicated by stream and
+            sequence, per-stream checkpoints, totals and pity observations.
+            `complete_history` stays false because the service limits its
+            history window. Insufficient evidence leaves current pity unset.
+
+        Raises:
+            ConfigError: The token, role header or language is invalid, the
+                cutoff lacks a timezone, both boundaries are given, the saved
+                owner differs, or a saved record lacks a stream or sequence.
+            TargetNotFound: The selected role has no unique owner binding.
+            AuthError: Authentication or record access is rejected.
+            DecodeError: Authorization, pools or pages are malformed, timestamps
+                increase within a stream, or a required cursor is missing or repeats.
+        """
         if after is not None:
             if since is not None:
                 raise ConfigError("choose either a saved pull history or an after timestamp")
@@ -222,14 +368,19 @@ class PullHistoryAPI:
         owner = await self.endfield.role_for(token, role=role, lang=language)
         credential = await self.api.pool.credential_for(token)
         player = PlayerIdentity(
-            skport_id=credential.user_id, game_uid=owner.role_id, server_id=owner.server_id, name=owner.nickname
+            skport_id=credential.user_id,
+            game_uid=owner.role_id,
+            server_id=owner.server_id,
+            name=owner.nickname,
         )
         if since is not None and _owner_identity(since.player) != _owner_identity(player):
             raise ConfigError("saved pull history belongs to a different SKPORT account or Endfield role")
 
-        pools = _parse_pools(await self._owned_page(
-            ep.WEAPON_POOLS, token=token, owner=owner, language=language, parameters={}
-        ))
+        pools = _parse_pools(
+            await self._owned_page(
+                ep.WEAPON_POOLS, token=token, owner=owner, language=language, parameters={}
+            )
+        )
         streams = [
             PullStream(kind="character", pool_id=_CHARACTER_PREFIX + pool) for pool in _CHARACTER_POOLS
         ]
@@ -239,10 +390,15 @@ class PullHistoryAPI:
         if since is not None:
             for row in since.records:
                 records[_record_id(row)] = row.model_copy(deep=True)
-            checkpoints = {checkpoint.stream.key: checkpoint.model_copy(deep=True) for checkpoint in since.checkpoints}
-        issues = {(issue.code, issue.path): issue.model_copy(deep=True) for issue in since.issues} if since else {}
+            checkpoints = {
+                checkpoint.stream.key: checkpoint.model_copy(deep=True) for checkpoint in since.checkpoints
+            }
+        issues = (
+            {(issue.code, issue.path): issue.model_copy(deep=True) for issue in since.issues} if since else {}
+        )
         issues["pull_history_window", ""] = ModelIssue(
-            code="pull_history_window", message="SKPORT only returns records within its available history window."
+            code="pull_history_window",
+            message="SKPORT only returns records within its available history window.",
         )
         for stream in streams:
             previous = checkpoints.get(stream.key)
@@ -271,7 +427,8 @@ class PullHistoryAPI:
                 for counter in since.pity
                 if counter.stream is not None and counter.featured_item_ids
             }
-            if since is not None else {}
+            if since is not None
+            else {}
         )
         verified.update(featured_items or {})
         gaps = {path for code, path in issues if code == "pull_history_gap"}
@@ -298,9 +455,12 @@ class PullHistoryAPI:
         previous_date: datetime | None = None
         checkpoint = PullCheckpoint(stream=stream)
         while True:
-            page = _parse_page(await self._owned_page(
-                path, token=token, owner=owner, language=language, parameters=parameters
-            ), stream)
+            page = _parse_page(
+                await self._owned_page(
+                    path, token=token, owner=owner, language=language, parameters=parameters
+                ),
+                stream,
+            )
             for row in page.records:
                 if previous is not None and row.sequence_id == previous.sequence_id:
                     checkpoint.sequence_id = checkpoint.sequence_id or previous.sequence_id
@@ -366,7 +526,9 @@ def _parse_page(data: Any, stream: PullStream) -> PullPage:
         rows = [_parse_row(row, stream) for row in data["list"]]
     except ValidationError as exc:
         raise DecodeError("pull-history row metadata is malformed") from exc
-    return PullPage(records=rows, has_more=has_more, next_cursor=rows[-1].sequence_id if has_more and rows else None)
+    return PullPage(
+        records=rows, has_more=has_more, next_cursor=rows[-1].sequence_id if has_more and rows else None
+    )
 
 
 def _parse_row(row: Any, stream: PullStream) -> PullRecord:
@@ -405,7 +567,9 @@ def _record_id(row: PullRecord) -> tuple[str, str]:
 
 
 def _record_order(row: PullRecord) -> tuple[datetime, int, str, str]:
-    sequence = row.sequence_id.lstrip("0") if row.sequence_id.isascii() and row.sequence_id.isdecimal() else ""
+    sequence = (
+        row.sequence_id.lstrip("0") if row.sequence_id.isascii() and row.sequence_id.isdecimal() else ""
+    )
     return (
         row.pulled_at or datetime.min.replace(tzinfo=UTC),
         len(sequence),
@@ -451,7 +615,8 @@ def _hard_progress(
                 and all(
                     (checkpoint.covered_from is not None and checkpoint.covered_from <= anchor)
                     or (
-                        checkpoint.reached_end and checkpoint.stream != row.stream
+                        checkpoint.reached_end
+                        and checkpoint.stream != row.stream
                         and checkpoint.stream.key not in gaps
                     )
                     for checkpoint in checkpoints
@@ -507,6 +672,8 @@ def _summarize_pity(
         if hard_scope is None or counter.hard_limit is None:
             continue
         if hard_scope not in progress:
-            progress[hard_scope] = _hard_progress(scopes[hard_scope], coverage[hard_scope], counter.hard_limit, gaps)
+            progress[hard_scope] = _hard_progress(
+                scopes[hard_scope], coverage[hard_scope], counter.hard_limit, gaps
+            )
         counter.observed_since_six_star, counter.current = progress[hard_scope]
     return list(counters.values())

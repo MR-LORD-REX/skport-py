@@ -14,7 +14,24 @@ def weapon_skill_levels(
     breakthrough: int,
     gem_terms: tuple[tuple[int, int], ...] = (),
 ) -> tuple[int, ...]:
-    """Derive bounded effective levels without turning essence points into stats."""
+    """Derive effective weapon skill levels from unlock bounds and essence points.
+
+    Args:
+        tables: Snapshot containing `weapon_meta`, `skills` and `gems` records.
+        weapon: Canonical weapon row identifying the bound templates and skills.
+        refine: Observed refinement level. Missing bounds at zero add no levels.
+        breakthrough: Observed breakthrough level used for the second set of bounds.
+        gem_terms: Pairs of canonical term IDs and nonnegative points. Defaults
+            to no essence bonuses.
+
+    Returns:
+        Levels in weapon skill order. Each combines both lower bounds with
+        points matching the skill's tag, capped by the sum of its upper bounds.
+
+    Raises:
+        MappingError: A term, skill or required bound is missing.
+        ConfigError: A term supplies negative points.
+    """
     meta = tables["weapon_meta"]
     refine_bounds = meta["TalentSkillLevelBounds"].get(weapon["TalentTemplateId"], {}).get(str(refine))
     break_bounds = (

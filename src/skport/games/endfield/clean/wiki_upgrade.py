@@ -70,7 +70,7 @@ def _grid(table: WikiBlock) -> list[list[WikiTableCell | None]]:
         for column_index, cell in enumerate(row):
             if cell is None or cell.row_span == cell.column_span == 1:
                 continue
-            for target in grid[row_index:row_index + cell.row_span]:
+            for target in grid[row_index : row_index + cell.row_span]:
                 for column in range(column_index, min(len(target), column_index + cell.column_span)):
                     if target[column] is None:
                         target[column] = cell
@@ -140,8 +140,12 @@ def _level_steps(
         }
         costs = [_cost(cell, scope, index) for cell in origins.values()]
         yield WikiUpgradeStep(
-            id=f"level:{milestone}", kind="level", label=entry.name, source=scope,
-            to_level=milestone, costs=costs or [_cost(None, scope, index)],
+            id=f"level:{milestone}",
+            kind="level",
+            label=entry.name,
+            source=scope,
+            to_level=milestone,
+            costs=costs or [_cost(None, scope, index)],
         )
         return
 
@@ -153,7 +157,10 @@ def _level_steps(
         cost_cell = price_row[column] if price_row is not None else None
         scope = _origin(source, heading)
         yield WikiUpgradeStep(
-            id=f"level:{milestone}", kind="level", label=cell_text(heading), source=scope,
+            id=f"level:{milestone}",
+            kind="level",
+            label=cell_text(heading),
+            source=scope,
             to_level=milestone,
             costs=[_cost(cost_cell, scope, index, shared=bool(cost_cell and cost_cell.column_span > 1))],
         )
@@ -177,8 +184,15 @@ def _skill_steps(
         price = price_row[column] if price_row is not None else None
         yield WikiUpgradeStep(
             id=f"skill:{source.section_id}:{entry.id}:{table.id}:{scope.column_id}",
-            kind="skill", label=label, source=scope, icon=entry.icon, rank=number,
-            mastery=mastery, skill_id=entry.id, skill_name=entry.name, skill_kind=entry.kind,
+            kind="skill",
+            label=label,
+            source=scope,
+            icon=entry.icon,
+            rank=number,
+            mastery=mastery,
+            skill_id=entry.id,
+            skill_name=entry.name,
+            skill_kind=entry.kind,
             costs=[_cost(price, scope, index, shared=bool(price and price.column_span > 1))],
         )
 
@@ -209,13 +223,18 @@ def _node_steps(
             kind = "promotion" if phase[1] in _PROMOTION else "outfitting"
         scope = _origin(source, row[0])
         price = row[cost_column] if cost_column is not None else None
-        requirements = list(dict.fromkeys(
-            value for column in requirement_columns if (value := cell_text(row[column]))
-        ))
+        requirements = list(
+            dict.fromkeys(value for column in requirement_columns if (value := cell_text(row[column])))
+        )
         effect = cell_text(row[effect_column]) if effect_column is not None else ""
         yield WikiUpgradeStep(
             id=f"{kind}:{source.section_id}:{source.entry_id}:{table.id}:{scope.row_id}",
-            kind=kind, label=label, source=scope, effect=effect, requirements=requirements, icon=_icon(row[0]),
+            kind=kind,
+            label=label,
+            source=scope,
+            effect=effect,
+            requirements=requirements,
+            icon=_icon(row[0]),
             rank=_ROMAN[phase[2]] if phase else None,
             from_level=_number("\n".join(requirements), _LEVEL) if kind == "promotion" else None,
             to_level=_number(effect, _CAP) if kind == "promotion" else None,
@@ -234,16 +253,24 @@ def _potential_steps(table: WikiBlock, source: WikiCellSource) -> Iterator[WikiU
         scope = _origin(source, row[1])
         yield WikiUpgradeStep(
             id=f"potential:{source.section_id}:{source.entry_id}:{table.id}:{scope.row_id}",
-            kind="potential", label=display[:phase.start()].strip() or display, source=scope,
-            effect=cell_text(row[2]), icon=_icon(row[0]), rank=int(phase[1]), costs=[_cost(None, scope, {})],
+            kind="potential",
+            label=display[: phase.start()].strip() or display,
+            source=scope,
+            effect=cell_text(row[2]),
+            icon=_icon(row[0]),
+            rank=int(phase[1]),
+            costs=[_cost(None, scope, {})],
         )
 
 
 def _deduplicate_costs(costs: list[WikiUpgradeCost]) -> list[WikiUpgradeCost]:
     options: dict[tuple[object, ...], WikiUpgradeCost] = {}
     for cost in costs:
-        recipe = tuple(sorted((line.wiki_id, line.quantity if line.quantity is not None else -1)
-                              for line in cost.materials))
+        recipe = tuple(
+            sorted(
+                (line.wiki_id, line.quantity if line.quantity is not None else -1) for line in cost.materials
+            )
+        )
         key = (cost.status, cost.shared, recipe, cost.note if cost.status == "unknown" else "")
         previous = options.get(key)
         if previous is None:
@@ -269,8 +296,11 @@ def _section_steps(
             if table.kind != "table" or not table.rows or not table.rows[0]:
                 continue
             source = WikiCellSource(
-                article_id=page.summary.id, locale=page.summary.locale, section_id=section.id,
-                entry_id=entry.id, block_id=table.id,
+                article_id=page.summary.id,
+                locale=page.summary.locale,
+                section_id=section.id,
+                entry_id=entry.id,
+                block_id=table.id,
             )
             if kind == "level":
                 yield from _level_steps(entry, table, source, index)
@@ -285,9 +315,25 @@ def _section_steps(
 
 
 def wiki_upgrade_guide(
-    page: WikiPage, *, index: Mapping[str, WikiSummary] | None = None,
+    page: WikiPage,
+    *,
+    index: Mapping[str, WikiSummary] | None = None,
 ) -> WikiUpgradeGuide:
-    """Extract supported upgrade rows while retaining their published source cells."""
+    """Read published operator upgrades and preserve their source cells.
+
+    Args:
+        page: Parsed operator article with upgrade tables.
+        index: Optional material summaries keyed by wiki article ID. Omit
+            to retain the observed IDs and amounts alone.
+
+    Returns:
+        A [WikiUpgradeGuide][skport.games.endfield.models.wiki_upgrade.WikiUpgradeGuide]
+        with matching steps grouped by ID. Equivalent costs share sources and
+        conflicting observations remain choices. Absent groups are listed explicitly.
+
+    Raises:
+        ConfigError: The article belongs to a different category.
+    """
     require_operator(page)
     material_index = index or {}
     steps: dict[str, WikiUpgradeStep] = {}
@@ -302,13 +348,17 @@ def wiki_upgrade_guide(
     for step in steps.values():
         step.costs = _deduplicate_costs(step.costs)
         if len(step.costs) > 1:
-            issues.append(ModelIssue(
-                code="wiki_upgrade_cost_alternatives",
-                message="The article gives different cost observations for an upgrade step",
-                path=step.id,
-            ))
+            issues.append(
+                ModelIssue(
+                    code="wiki_upgrade_cost_alternatives",
+                    message="The article gives different cost observations for an upgrade step",
+                    path=step.id,
+                )
+            )
     kinds = {step.kind for step in steps.values()}
     return WikiUpgradeGuide(
-        summary=page.summary, steps=list(steps.values()),
-        missing_groups=[kind for kind in _GROUPS if kind not in kinds], issues=issues,
+        summary=page.summary,
+        steps=list(steps.values()),
+        missing_groups=[kind for kind in _GROUPS if kind not in kinds],
+        issues=issues,
     )

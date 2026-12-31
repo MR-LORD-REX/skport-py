@@ -99,7 +99,22 @@ def _skills(data: Any) -> dict[str, InventorySkill]:
 
 
 def inventory(data: Any, preferred: ImageSource, *, lang: str | None = None) -> Inventory:
-    """Decode the inventory wrapper without fetching additional item metadata."""
+    """Index an owner's operators, weapons, equipment and tactical items.
+
+    Args:
+        data: Decoded inventory response with a `userGameData` object.
+        preferred: Image provider preference to retain on each entry.
+        lang: Optional locale to record with observed display metadata.
+
+    Returns:
+        An [Inventory][skport.games.endfield.models.inventory.Inventory] keyed
+        within each family by service ID. If ownership is unknown but a count
+        exists, positive counts imply ownership and zero implies absence.
+
+    Raises:
+        DecodeError: A section is malformed, a skill lacks a level or a model
+            rejects inventory data.
+    """
     raw = wire_object(wire_object(data, "inventory").get("userGameData"), "userGameData")
     operators = {}
     try:
@@ -198,7 +213,17 @@ def _unique(values: Iterable[str | None]) -> tuple[str | None, bool]:
 
 
 def inventory_wiki_ids(result: Inventory, owner_card: Any = None) -> set[str]:
-    """Collect unambiguous article IDs explicitly supplied for these inventory entries."""
+    """Find article IDs for an optional inventory metadata lookup.
+
+    Args:
+        result: Normalized owner inventory.
+        owner_card: Optional decoded card for the same role and server.
+            Unusable or mismatched cards are ignored.
+
+    Returns:
+        A deduplicated set of explicit article IDs. Each entry prefers its
+        own ID and otherwise uses an unambiguous same-family card match.
+    """
     try:
         card = _owner_items(result, owner_card)
     except DecodeError:
@@ -221,7 +246,22 @@ def enrich_inventory(
     catalog: Iterable[WikiSummary] = (),
     summaries: Mapping[str, WikiSummary] | None = None,
 ) -> Inventory:
-    """Fill missing display fields from verified wiki or same-role card identities."""
+    """Fill display fields on a copy of the inventory without changing ownership.
+
+    Args:
+        result: Normalized inventory to copy, including any existing diagnostics.
+        preferred: Artwork preference for newly attached icons.
+        lang: Locale of the optional owner card.
+        owner_card: Optional decoded card from the same role and server.
+        catalog: Optional wiki listings for explicit and category-specific ID matches.
+        summaries: Optional batch of summaries keyed by article ID.
+
+    Returns:
+        A deep copy of the [Inventory][skport.games.endfield.models.inventory.Inventory]
+        with missing article IDs, names and icons filled where possible.
+        Invalid card data and conflicting or ambiguous matches add issues.
+        Existing values, quantities and progression remain intact.
+    """
     result = result.model_copy(deep=True)
     try:
         card = _owner_items(result, owner_card)

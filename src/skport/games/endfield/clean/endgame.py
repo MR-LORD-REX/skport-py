@@ -115,7 +115,23 @@ def build_monument_report(
     preferred: ImageSource,
     roster: list[CharacterBuild] | None = None,
 ) -> MonumentState:
-    """Read summary or detailed monument payloads into event/stage models."""
+    """Group Monument stages with separate normal and hard best records.
+
+    Args:
+        data: Monument response data, its detail mapping or the `indieHard` object.
+        player: Player associated with this report.
+        preferred: Image preference for posters, enemies, medals and team members.
+        roster: Optional builds indexed internally by SKPORT character ID to
+            supplement run-specific team data.
+
+    Returns:
+        [MonumentState][skport.games.endfield.models.endgame.MonumentState] in
+        event order. Stage clear flags are retained even without a best run.
+
+    Raises:
+        DecodeError: A number or timestamp cannot be decoded.
+        ValidationError: A normalized run, team member or artwork field is invalid.
+    """
     detail = data.get("detail", data)
     source = detail.get("indieHard") or detail
     events = []
@@ -241,7 +257,23 @@ def build_contract_report(
     preferred: ImageSource,
     roster: list[CharacterBuild] | None = None,
 ) -> ContractState:
-    """Accept card summary lists or the separate detailed contract response."""
+    """Normalize a Contingency Contract detail response or a card's status list.
+
+    Args:
+        data: Response data or its detail mapping containing `crisisContract`.
+        player: Identity for this report.
+        preferred: Image preference for the contract and its teams.
+        roster: Optional builds used to supply metadata for matching team members.
+
+    Returns:
+        [ContractState][skport.games.endfield.models.endgame.ContractState]
+        with the first contract as current, or `None` in that field for an empty
+        list. Detailed responses can also supply challenges, modifiers and enemies.
+
+    Raises:
+        DecodeError: A numeric record or timestamp is malformed.
+        ValidationError: A nested model rejects a field such as a count or URL.
+    """
     detail = data.get("detail", data)
     payload = detail.get("crisisContract")
     if isinstance(payload, list):

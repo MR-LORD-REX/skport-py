@@ -20,7 +20,21 @@ from skport.games.endfield.models import (
 
 
 def build_medal(data: dict[str, Any], preferred: ImageSource, slot: int | None = None) -> MedalSummary:
-    """Preserve medal progression and choose the observed display icon."""
+    """Choose a medal's display icon from its plating and reforge level.
+
+    Args:
+        data: Achievement entry with a nested definition, or the definition itself.
+        preferred: Image provider preference for all icon variants.
+        slot: Optional display position from the card's medal layout.
+
+    Returns:
+        [MedalSummary][skport.games.endfield.models.item.MedalSummary] with the
+        selected image, falling back to the initial icon when needed.
+
+    Raises:
+        DecodeError: The level or acquisition time is invalid.
+        ValidationError: The normalized medal fields or URLs fail validation.
+    """
     definition = data.get("achievementData") or data
     level = int(numeric(data.get("level")))
     plated = bool(data.get("isPlated"))
@@ -55,7 +69,27 @@ def build_player_card(
     social: dict[str, Any] | None = None,
     privacy: dict[str, Any] | None = None,
 ) -> PlayerCard:
-    """Normalize a game snapshot while retaining ownership and showcase ordering."""
+    """Assemble an Endfield card from a snapshot and prebuilt characters.
+
+    Args:
+        data: Card response data or its `detail` mapping, including `base`.
+        characters: Builds in service order for the selected role.
+        target: Validated SKPORT, role and server identifiers.
+        locale: Language code to retain on the result.
+        preferred: Image preference for player art, medals and regions.
+        social: Optional community response for additional profile and artwork fields.
+        privacy: Optional visibility flags. Omitted flags can remain unknown.
+
+    Returns:
+        [PlayerCard][skport.games.endfield.models.profile.PlayerCard] with display
+        medals in slot order and a shared revision when the builds report one
+        distinct nonempty revision. The caller sets the scope for owner cards.
+
+    Raises:
+        DecodeError: The base object is missing or a numeric field or timestamp is invalid.
+        ValidationError: An image or normalized record fails model validation.
+        ValueError: A medal position cannot be converted to an integer.
+    """
     detail = data.get("detail", data)
     base = detail.get("base")
     if not isinstance(base, dict):

@@ -35,7 +35,7 @@ from skport.games.endfield.models.wiki import (
 )
 from skport.games.endfield.models.wiki_catalog import WikiBatchResult, WikiCatalogTree, WikiCategory
 
-_QUOTES = {'"': '"', '“': '”', '「': '」', '『': '』', '«': '»'}
+_QUOTES = {'"': '"', "“": "”", "「": "」", "『": "』", "«": "»"}
 _LORE_LABELS = {
     "en": {"profile", "operator intel"},
     "ja": {"個人情報", "プロファイル"},
@@ -122,7 +122,20 @@ def _category(row: dict[str, Any], preferred: ImageSource) -> WikiCategory:
 
 
 def wiki_categories(data: Any, preferred: ImageSource, locale: str) -> WikiCatalogTree:
-    """Keep both levels of the localized wiki category taxonomy."""
+    """Parse the localized category tree and its filters.
+
+    Args:
+        data: Wiki response with a `catalog` array.
+        preferred: Preferred source for category icons.
+        locale: Language code to retain on the tree.
+
+    Returns:
+        A [WikiCatalogTree][skport.games.endfield.models.wiki_catalog.WikiCatalogTree]
+        with nested subcategories in source order.
+
+    Raises:
+        DecodeError: The catalog is missing, has the wrong shape or contains invalid artwork.
+    """
     rows = _list_field(data, "catalog", "wiki catalog")
     return WikiCatalogTree(locale=locale, categories=[_category(_object(row), preferred) for row in rows])
 
@@ -140,9 +153,18 @@ def _inline_runs(elements: Any, index: Mapping[str, WikiSummary] | None = None) 
             italic=element.get("italic") is True,
             underline=element.get("underline") is True,
             color=_string(element.get("color")) or None,
-            metadata={key: value for key, value in element.items() if key not in {
-                "kind", "bold", "italic", "underline", "color",
-            }},
+            metadata={
+                key: value
+                for key, value in element.items()
+                if key
+                not in {
+                    "kind",
+                    "bold",
+                    "italic",
+                    "underline",
+                    "color",
+                }
+            },
         )
         if kind == "text":
             run.kind = "text"
@@ -157,8 +179,11 @@ def _inline_runs(elements: Any, index: Mapping[str, WikiSummary] | None = None) 
                 count = int(raw_count) if raw_count.isdecimal() else None
                 summary = index.get(item_id) if index is not None else None
                 item = (
-                    ItemSummary(id=item_id, name=summary.name, icon=summary.icon, description=summary.description)
-                    if summary else None
+                    ItemSummary(
+                        id=item_id, name=summary.name, icon=summary.icon, description=summary.description
+                    )
+                    if summary
+                    else None
                 )
                 run.reference = WikiItemRef(
                     id=item_id,
@@ -253,9 +278,18 @@ class _WikiDocument:
             block.kind = "list"
             block.list_kind = _string(value.get("kind")) or None
             block.list_items = self._list_items(value, ancestors)
-            block.metadata = {field: metadata for field, metadata in value.items() if field not in {
-                "id", "kind", "itemIds", "itemMap", "childIds",
-            }}
+            block.metadata = {
+                field: metadata
+                for field, metadata in value.items()
+                if field
+                not in {
+                    "id",
+                    "kind",
+                    "itemIds",
+                    "itemMap",
+                    "childIds",
+                }
+            }
             if block.list_items:
                 block.text = "\n".join(item.text for item in block.list_items).strip()
             else:
@@ -274,12 +308,21 @@ class _WikiDocument:
             block.row_header = row_header if isinstance(row_header, bool) else None
             block.column_header = column_header if isinstance(column_header, bool) else None
             block.rows = self._rows(value, block.row_ids, block.column_ids, ancestors)
-            block.metadata = {field: metadata for field, metadata in value.items() if field not in {
-                "id", "rowIds", "columnIds", "rowHeader", "colHeader", "cellMap",
-            }}
+            block.metadata = {
+                field: metadata
+                for field, metadata in value.items()
+                if field
+                not in {
+                    "id",
+                    "rowIds",
+                    "columnIds",
+                    "rowHeader",
+                    "colHeader",
+                    "cellMap",
+                }
+            }
             block.text = "\n".join(
-                " | ".join(cell.text if cell else "" for cell in row)
-                for row in block.rows
+                " | ".join(cell.text if cell else "" for cell in row) for row in block.rows
             )
         elif kind == "quote":
             block.kind = "quote"
@@ -310,11 +353,13 @@ class _WikiDocument:
         for item_id in map(_string, _array(value.get("itemIds"))):
             item = _object(item_map.get(item_id))
             if not item:
-                self.issues.append(ModelIssue(
-                    code="wiki_list_item_missing",
-                    message="A wiki list points to an unavailable item",
-                    path=f"{self.path}.{_string(value.get('id'))}.{item_id}",
-                ))
+                self.issues.append(
+                    ModelIssue(
+                        code="wiki_list_item_missing",
+                        message="A wiki list points to an unavailable item",
+                        path=f"{self.path}.{_string(value.get('id'))}.{item_id}",
+                    )
+                )
             items.append(WikiListItem(id=item_id, blocks=self._blocks(item.get("childIds"), ancestors)))
         return items
 
@@ -336,7 +381,9 @@ class _WikiDocument:
                         background_color=_string(cell.get("backgroundColor")) or None,
                         vertical_align=_string(cell.get("verticalAlign")) or None,
                         blocks=self._blocks(cell.get("childIds"), ancestors),
-                    ) if cell else None
+                    )
+                    if cell
+                    else None
                 )
             rows.append(row)
         return rows
@@ -368,7 +415,9 @@ def _wiki_summary(
     facets = [tags.get(key) or WikiTag(key=key) for key in map(_string, _array(item.get("tagIds")))]
     caption = _inline_runs(item.get("caption"))
     if description is None:
-        description = "".join(run.text for run in caption).strip() or _string(brief.get("description")).strip()
+        description = (
+            "".join(run.text for run in caption).strip() or _string(brief.get("description")).strip()
+        )
     return WikiSummary(
         id=item_id,
         name=_string(item.get("name")) or _string(brief.get("name")),
@@ -392,7 +441,9 @@ def _wiki_summary(
             kind=_string(related.get("type")),
             name=_string(related.get("name")),
             dot_type=_string(related.get("dotType")) or None,
-        ) if game_id else None,
+        )
+        if game_id
+        else None,
         facets=facets,
         redirect_url=_string(brief.get("redirectLink")) or None,
         mobile_redirect_url=_string(brief.get("redirectLinkMobile")) or None,
@@ -404,7 +455,20 @@ def _wiki_summary(
 
 
 def wiki_catalog(data: Any, preferred: ImageSource) -> list[WikiSummary]:
-    """Return each catalog item with its category, tags, and plain caption."""
+    """Flatten listings across the returned wiki categories.
+
+    Args:
+        data: Decoded catalog object with nested subcategories and item arrays.
+        preferred: Image preference for each category and article.
+
+    Returns:
+        A list of [WikiSummary][skport.games.endfield.models.wiki.WikiSummary]
+        records with available tags, captions and game associations.
+
+    Raises:
+        DecodeError: The top-level catalog is invalid, an article lacks its ID
+            or an image URL or timestamp cannot be decoded.
+    """
     items: list[WikiSummary] = []
     for main in map(_object, _list_field(data, "catalog", "wiki catalog")):
         for value in _array(main.get("typeSub")):
@@ -417,7 +481,19 @@ def wiki_catalog(data: Any, preferred: ImageSource) -> list[WikiSummary]:
 
 
 def wiki_search(data: Any, preferred: ImageSource) -> list[WikiSummary]:
-    """Normalize results while preserving service ordering."""
+    """Normalize wiki search hits before any client-side category filtering.
+
+    Args:
+        data: Decoded search object with an `items` list.
+        preferred: Image preference for articles and subcategories.
+
+    Returns:
+        A list of [WikiSummary][skport.games.endfield.models.wiki.WikiSummary]
+        records in service order, including any subcategory labels.
+
+    Raises:
+        DecodeError: The result list, item ID, image URL or timestamp is invalid.
+    """
     results: list[WikiSummary] = []
     for item in map(_object, _list_field(data, "items", "wiki search")):
         category = _object(item.get("subType"))
@@ -426,7 +502,22 @@ def wiki_search(data: Any, preferred: ImageSource) -> list[WikiSummary]:
 
 
 def wiki_batch(data: Any, ids: list[str], preferred: ImageSource, locale: str) -> WikiBatchResult:
-    """Resolve the batch endpoint's item and category maps by their published IDs."""
+    """Match requested article IDs to a batch's item and category maps.
+
+    Args:
+        data: Decoded batch containing `items`, `mainTypes` and `subTypes` maps.
+        ids: Requested article IDs in lookup order.
+        preferred: Image provider for article and category artwork.
+        locale: Language of the requested batch.
+
+    Returns:
+        A [WikiBatchResult][skport.games.endfield.models.wiki_catalog.WikiBatchResult]
+        with summaries keyed by requested ID and a list of omitted IDs.
+
+    Raises:
+        DecodeError: A required map is absent, a key disagrees with the article
+            ID or an image URL or timestamp is invalid.
+    """
     rows = _object(data)
     for key in ("items", "mainTypes", "subTypes"):
         if not isinstance(rows.get(key), dict):
@@ -552,14 +643,18 @@ def _sections(
             listed_ids = dict.fromkeys(_string(tab.get("tabId")) for tab in tabs)
             for tab_id in listed_ids:
                 if tab_id not in tab_data:
-                    issues.append(ModelIssue(
-                        code="wiki_tab_missing",
-                        message="A declared wiki tab has no content in the tab map",
-                        path=f"widgetCommonMap.{widget_id}.tabDataMap.{tab_id}",
-                    ))
+                    issues.append(
+                        ModelIssue(
+                            code="wiki_tab_missing",
+                            message="A declared wiki tab has no content in the tab map",
+                            path=f"widgetCommonMap.{widget_id}.tabDataMap.{tab_id}",
+                        )
+                    )
             tabs.extend({"tabId": key, "title": title} for key in tab_data if key not in listed_ids)
             entries = [
-                _entry(tab, _object(tab_data.get(_string(tab.get("tabId")))), documents, preferred, issues, index)
+                _entry(
+                    tab, _object(tab_data.get(_string(tab.get("tabId")))), documents, preferred, issues, index
+                )
                 for tab in tabs
             ]
             fields = [
@@ -596,8 +691,27 @@ def _quote_and_bio(description: str) -> tuple[str, str]:
     return "", description
 
 
-def wiki_page(data: Any, preferred: ImageSource, *, index: Mapping[str, WikiSummary] | None = None) -> WikiPage:
-    """Flatten one article while preserving ordered widgets and linked content."""
+def wiki_page(
+    data: Any, preferred: ImageSource, *, index: Mapping[str, WikiSummary] | None = None
+) -> WikiPage:
+    """Parse an article into ordered sections and readable document blocks.
+
+    Args:
+        data: Decoded article response with an `item` object.
+        preferred: Image preference for the article and its embedded content.
+        index: Optional summaries keyed by wiki ID to expand linked items
+            without further requests.
+
+    Returns:
+        A [WikiPage][skport.games.endfield.models.wiki.WikiPage] with a summary,
+        text, illustration, structured blocks and diagnostics for missing or
+        cyclic document references.
+
+    Raises:
+        WikiNotFound: The service explicitly returned a null item.
+        DecodeError: The item ID is missing, a document or brief has the wrong
+            shape or an image URL or timestamp is invalid.
+    """
     response = _object(data)
     if "item" in response and response["item"] is None:
         raise WikiNotFound("wiki article was unavailable in the requested locale", path=WIKI_INFO)
@@ -610,7 +724,9 @@ def wiki_page(data: Any, preferred: ImageSource, *, index: Mapping[str, WikiSumm
     extra = _object(document.get("extraInfo"))
     brief_description = _object(item.get("brief")).get("description")
     issues: list[ModelIssue] = []
-    description_blocks = _WikiDocument(_object(brief_description), preferred, issues, "brief.description", index).read()
+    description_blocks = _WikiDocument(
+        _object(brief_description), preferred, issues, "brief.description", index
+    ).read()
     description = _string(brief_description) or _block_text(description_blocks)
     summary = _wiki_summary(item, category, _tag_labels(category), preferred, description=description)
     sections = _sections(document, preferred, issues, index)
@@ -625,12 +741,16 @@ def wiki_page(data: Any, preferred: ImageSource, *, index: Mapping[str, WikiSumm
         description_blocks=description_blocks,
         info_fields=[field for section in sections for field in section.fields],
         skill_entries=[
-            entry for section in sections for entry in section.entries
+            entry
+            for section in sections
+            for entry in section.entries
             if summary.category.key == "1" and entry.kind and entry.intro_blocks
         ],
         lore=[
-            entry for section in sections
-            if section.title.casefold() in _LORE_LABELS.get(summary.locale or "en", set()) and section.kind == "common"
+            entry
+            for section in sections
+            if section.title.casefold() in _LORE_LABELS.get(summary.locale or "en", set())
+            and section.kind == "common"
             for entry in section.entries
         ],
         issues=issues,
@@ -638,17 +758,23 @@ def wiki_page(data: Any, preferred: ImageSource, *, index: Mapping[str, WikiSumm
 
 
 def _recipe_rows(
-    section: WikiSection, entry: WikiEntry, table: WikiBlock, headers: tuple[str, str], issues: list[ModelIssue],
+    section: WikiSection,
+    entry: WikiEntry,
+    table: WikiBlock,
+    headers: tuple[str, str],
+    issues: list[ModelIssue],
 ) -> list[WikiMaterialRecipe]:
     source = f"{section.id}.{entry.id}.{table.id}"
     first_row = table.rows[0] if table.rows else []
     labels = [cell.text.casefold() if cell else "" for cell in first_row]
     if len(labels) != 3 or tuple(labels[1:]) != headers:
-        issues.append(ModelIssue(
-            code="wiki_material_recipe_layout",
-            message="A recipe table has an unrecognized input or output column",
-            path=source,
-        ))
+        issues.append(
+            ModelIssue(
+                code="wiki_material_recipe_layout",
+                message="A recipe table has an unrecognized input or output column",
+                path=source,
+            )
+        )
         return []
 
     recipes: list[WikiMaterialRecipe] = []
@@ -665,29 +791,42 @@ def _recipe_rows(
         inputs = input_cell.item_refs if input_cell else []
         outputs = output_cell.item_refs if output_cell else []
         if not inputs or not outputs:
-            issues.append(ModelIssue(
-                code="wiki_material_recipe_items_missing",
-                message="A recipe row has no item references for its inputs or outputs",
-                path=f"{source}.{index}",
-            ))
+            issues.append(
+                ModelIssue(
+                    code="wiki_material_recipe_items_missing",
+                    message="A recipe row has no item references for its inputs or outputs",
+                    path=f"{source}.{index}",
+                )
+            )
             continue
         assert input_cell is not None
-        recipes.append(WikiMaterialRecipe(
-            section_id=section.id,
-            entry_id=entry.id,
-            table_id=table.id,
-            row_id=input_cell.row_id,
-            name=section.title,
-            requirement=requirement if index < requirement_end else "",
-            requirement_label=requirement_label,
-            inputs=inputs,
-            outputs=outputs,
-        ))
+        recipes.append(
+            WikiMaterialRecipe(
+                section_id=section.id,
+                entry_id=entry.id,
+                table_id=table.id,
+                row_id=input_cell.row_id,
+                name=section.title,
+                requirement=requirement if index < requirement_end else "",
+                requirement_label=requirement_label,
+                inputs=inputs,
+                outputs=outputs,
+            )
+        )
     return recipes
 
 
 def wiki_material(page: WikiPage) -> WikiMaterial:
-    """Project the localized sources, uses, and published recipes from an article."""
+    """Extract published material sources, uses and recipes from an article.
+
+    Args:
+        page: Parsed article with localized chapter and section headings.
+
+    Returns:
+        A [WikiMaterial][skport.games.endfield.models.wiki.WikiMaterial] with
+        recognized sections and table recipes. English, Japanese and Korean
+        headings are supported. Unrecognized recipe layouts can add issues.
+    """
     locale = page.summary.locale or "en"
     acquisition_labels, usage_labels, recipe_chapter = _MATERIAL_LABELS.get(locale, (set(), set(), ""))
     material = WikiMaterial(summary=page.summary, issues=list(page.issues))
@@ -703,9 +842,15 @@ def wiki_material(page: WikiPage) -> WikiMaterial:
                 for root in entry.blocks:
                     for block in root.walk():
                         if block.kind == "table":
-                            material.recipes.extend(_recipe_rows(
-                                section, entry, block, _RECIPE_HEADERS[locale], material.issues,
-                            ))
+                            material.recipes.extend(
+                                _recipe_rows(
+                                    section,
+                                    entry,
+                                    block,
+                                    _RECIPE_HEADERS[locale],
+                                    material.issues,
+                                )
+                            )
     return material
 
 
@@ -724,7 +869,22 @@ def _banner_wiki_id(link: str, kind: Literal["character", "weapon"]) -> str | No
 
 
 def banners(data: Any, *, kind: Literal["character", "weapon"], preferred: ImageSource) -> list[Banner]:
-    """Read public listings and preserve independent regional pool windows."""
+    """Read public banner listings with independent regional pool windows.
+
+    Args:
+        data: Decoded banner response with a `list` array.
+        kind: Use `character` for the `chars` array or `weapon` for `weapons`.
+        preferred: Preferred image provider for featured items.
+
+    Returns:
+        A list of [Banner][skport.games.endfield.models.banners.Banner] records
+        with listing dates and any default or Europe pool times. Matching wiki
+        detail links yield article IDs. Name enrichment happens in the client.
+
+    Raises:
+        DecodeError: The list, banner ID, artwork or dates cannot be decoded.
+        ValidationError: A banner or item field fails validation.
+    """
     summaries: list[Banner] = []
     field = "chars" if kind == "character" else "weapons"
     for row in map(_object, _list_field(data, "list", "banner response")):

@@ -19,6 +19,7 @@ WEAPON_TYPES = {
     "weapon_type_pistol": "Pistol",
     "weapon_type_wand": "Wand",
 }
+"""Map known SKPORT weapon type keys to the names used in Enka weapon rows."""
 
 
 def _character(tables: dict[str, Any], raw: dict[str, Any], revision: str) -> tuple[str, dict[str, Any]]:
@@ -177,7 +178,28 @@ def resolve_character(
     raw_char: dict[str, Any],
     revision: str = "",
 ) -> ResolvedCharacter:
-    """Resolve structural inputs, refusing to interpret opaque hashes as templates."""
+    """Match an operator, unlocks and equipped items against one Enka snapshot.
+
+    Talent IDs take precedence over localized names when identifying the avatar.
+    The resolver uses observed weapon skill levels when present and derives
+    levels from unlocks and essence otherwise. No network access is required.
+
+    Args:
+        tables: Canonical tables, typically `AssetSnapshot.tables`.
+        raw_char: One SKPORT character record, such as the result of
+            [character][skport.games.endfield.client.EndfieldClient.character] with `raw=True`.
+        revision: Optional snapshot identifier carried into diagnostics and results.
+
+    Returns:
+        A [ResolvedCharacter][skport.games.endfield.calc.types.ResolvedCharacter]
+        ready for [calculate_character][skport.games.endfield.calc.engine.calculate_character].
+        The original record and matched templates remain available on the result.
+
+    Raises:
+        MappingError: An identity, unlock, skill, stat line or loadout cannot be
+            matched with the available tables.
+        ConfigError: Observed skill levels or derived essence costs are invalid.
+    """
     avatar_id, avatar = _character(tables, raw_char, revision)
     attribute_nodes, display_avatar_id = _attribute_nodes(tables, raw_char, avatar)
     equipment = []

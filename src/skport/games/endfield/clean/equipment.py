@@ -17,6 +17,7 @@ SLOTS = {
     "firstAccessory": EquipmentSlot.ACCESSORY1,
     "secondAccessory": EquipmentSlot.ACCESSORY2,
 }
+"""Translate character response fields to normalized equipment positions in display order."""
 
 
 def _resolved_lines(
@@ -63,7 +64,27 @@ def build_equipment(
     preferred: ImageSource,
     labels: dict[str, str] | None = None,
 ) -> list[Equipment]:
-    """Retain slot identity, both artwork sources and observed enhancement state."""
+    """Convert occupied slots to display pieces with per-line enhancements.
+
+    Args:
+        raw_character: SKPORT character with optional equipped records.
+        resolved: Matched character and gear, or `None` for source-only lines.
+        tables: Snapshot argument retained by this interface. The matched
+            pieces already contain the modifier data used here.
+        preferred: Artwork preference for equipment icons.
+        labels: Optional localized property and stat names.
+
+    Returns:
+        A list of [Equipment][skport.games.endfield.models.equipment.Equipment]
+        in slot order. Empty slots are omitted. Unresolved lines retain observed
+        levels with `value=None` and combined lines group all their effects.
+
+    Raises:
+        DecodeError: An enhancement count or defense value cannot be decoded.
+        IndexError: An enhancement level lies outside its modifier curve.
+        AssetError: A canonical icon path is invalid.
+        ValidationError: A normalized piece or nested line fails validation.
+    """
     found = {piece.slot: piece for piece in resolved.equipment} if resolved is not None else {}
     result = []
     for field, slot in SLOTS.items():

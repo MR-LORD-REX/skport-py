@@ -37,7 +37,23 @@ def build_skills(
     resolved: ResolvedCharacter | None,
     preferred: ImageSource,
 ) -> list[Skill]:
-    """Join observed levels with wire descriptions and verified canonical icons."""
+    """Join each operator skill definition to the observed level and forms.
+
+    Args:
+        raw: SKPORT character with skill metadata and any `userSkills` progress.
+        resolved: Matched avatar for canonical skill keys and icons, or `None`.
+        preferred: Preferred artwork provider.
+
+    Returns:
+        A list of [Skill][skport.games.endfield.models.skills.Skill] records in
+        definition order. Level-specific values override shared description
+        parameters and a missing observed level becomes zero.
+
+    Raises:
+        ValueError: A supplied level cannot be converted to an integer.
+        AssetError: A canonical icon path is invalid.
+        ValidationError: A nested skill, level or image field is invalid.
+    """
     result = []
     observed = raw.get("userSkills") or {}
     avatar = resolved.avatar if resolved else {}
@@ -88,7 +104,35 @@ def build_character(
     labels: dict[str, str] | None = None,
     asset_issue: ModelIssue | None = None,
 ) -> CharacterBuild:
-    """Normalize a build, returning explicit partial state for missing assets."""
+    """Normalize a character, optionally resolving its loadout and calculating stats.
+
+    This synchronous step uses only the supplied snapshot. With the partial
+    policy, SDK errors from resolution or calculation become issues on the build.
+    Other errors during display-model construction can still propagate.
+
+    Args:
+        raw: One SKPORT character record with character and loadout metadata.
+        snapshot: Matching Enka tables and revision, or `None` if unavailable.
+        config: Image, calculation and missing-asset settings.
+        owner: Optional player identity from the surrounding card.
+        locale: Language of the supplied record, defaulting to English.
+        labels: Optional localized stat names keyed by property or service key.
+        asset_issue: Optional diagnostic from the failed snapshot lookup.
+
+    Returns:
+        A [CharacterBuild][skport.games.endfield.models.character.CharacterBuild].
+        Its status is complete when resolution and any requested calculation
+        succeed. Check `calculation_state` and `issues` before reading `stats`.
+
+    Raises:
+        MappingError: Strict resolution lacks a snapshot or cannot identify a
+            required entity. A later display lookup can also fail.
+        ConfigError: Strict calculation rejects a level, curve index or amount.
+        UnsupportedFormula: Strict calculation encounters an unsupported formula.
+        AssetError: A canonical image path is invalid.
+        DecodeError: A required numeric display value cannot be read.
+        ValidationError: The character or one of its nested models is invalid.
+    """
     from skport.games.endfield.clean.equipment import build_equipment
     from skport.games.endfield.clean.equipment_set import build_equipment_sets
     from skport.games.endfield.clean.stats import build_stats

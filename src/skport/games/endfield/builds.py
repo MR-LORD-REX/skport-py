@@ -16,9 +16,29 @@ from skport.games.endfield.models import CharacterBuild, ModelIssue, PlayerCard,
 
 
 class BuildService:
-    """Resolve one coherent asset snapshot for all builds in a player response."""
+    """Turn public or owner card data into models using one asset revision.
+
+    [EndfieldClient][skport.games.endfield.client.EndfieldClient] reuses
+    this service across requests. A nonempty roster can trigger asset loading
+    and a localized enum lookup. If automatic updates are enabled online,
+    a missing mapping can trigger one refresh attempt for the current
+    revision. A changed revision causes the entire batch to be rebuilt.
+    Strict mode means `config.missing_assets` is `MissingAssetPolicy.RAISE`.
+
+    Attributes:
+        api: Shared API used for localized labels.
+        assets: Borrowed manager for the canonical Enka tables.
+        config: Settings for assets, calculations, language and artwork.
+    """
 
     def __init__(self, api: SkportAPI, assets: AssetManager, config: ClientConfig) -> None:
+        """Attach the services used to normalize Endfield snapshots.
+
+        Args:
+            api: Existing SKPORT API for localized enum requests.
+            assets: Asset manager owned by the caller.
+            config: Client settings to use when assembling builds.
+        """
         self.api = api
         self.assets = assets
         self.config = config
@@ -41,10 +61,7 @@ class BuildService:
         except SkportError:
             return {}
         return {
-            entry.key: entry.name
-            for entries in catalog.groups.values()
-            for entry in entries
-            if entry.key
+            entry.key: entry.name for entries in catalog.groups.values() for entry in entries if entry.key
         }
 
     async def characters(
@@ -53,7 +70,29 @@ class BuildService:
         owner: PlayerIdentity,
         locale: str,
     ) -> list[CharacterBuild]:
-        """Build public and owned characters through exactly the same pipeline."""
+        """Build an ordered roster from card records or individual details.
+
+        A failed SKPORT enum lookup leaves the optional label map empty.
+        With the default partial policy, asset, mapping and calculation
+        problems appear in the affected builds' `issues`.
+
+        Args:
+            records: Decoded operator dictionaries from `detail.chars` or
+                individual character responses' `detail` objects.
+            owner: Player identity to attach to each build.
+            locale: Normalized SKPORT language code for labels and output.
+
+        Returns:
+            A list of [CharacterBuild][skport.games.endfield.models.character.CharacterBuild]
+            objects in input order. Empty input skips asset and label reads.
+
+        Raises:
+            AssetError: The required asset snapshot is unavailable in strict mode.
+            MappingError: An operator or item cannot be resolved in strict mode.
+            UnsupportedFormula: A required stat formula is unsupported in strict mode.
+            ConfigError: Calculation inputs are invalid in strict mode.
+            pydantic.ValidationError: Operator data violates a model constraint.
+        """
         if not records:
             return []
         snapshot, issue = await self._snapshot()
@@ -104,7 +143,27 @@ class BuildService:
         locale: str,
         scope: Literal["public", "owner"] = "public",
     ) -> PlayerCard:
-        """Normalize one player snapshot, preserving ownership versus exposure."""
+        """Assemble a game card and normalize every operator it exposes.
+
+        Args:
+            data: Decoded card payload containing `detail.base` and `detail.chars`.
+            target: Player identifiers used for the card and build owners.
+            locale: Normalized SKPORT language code for labels and output.
+            scope: Set `"owner"` for a token-bound card. The default is `"public"`.
+
+        Returns:
+            A [PlayerCard][skport.games.endfield.models.profile.PlayerCard]
+            with the returned roster, separately ordered showcase IDs, and
+            a completeness flag when the card reports a character count.
+
+        Raises:
+            DecodeError: Required card sections are missing or a numeric
+                field or timestamp cannot be decoded.
+            SkportError: Strict asset or calculation checks fail while
+                building the roster.
+            pydantic.ValidationError: The player or build data violates a
+                model constraint.
+        """
         from skport.games.endfield.selection import character_records
 
         base = (data.get("detail") or {}).get("base") or {}
@@ -122,5 +181,16 @@ class BuildService:
         return card
 
     def language(self, value: str | None) -> str:
-        """Normalize a per-call language without mutating shared credentials."""
+        """Resolve a per-call language without changing the shared configuration.
+
+        Args:
+            value: SKPORT language code or alias. `None` and the empty string
+                use the configured language.
+
+        Returns:
+            The normalized SKPORT language string.
+
+        Raises:
+            ConfigError: The language is unsupported.
+        """
         return parse_language(value or self.config.lang).value

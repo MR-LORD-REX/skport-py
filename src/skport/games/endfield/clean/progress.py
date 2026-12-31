@@ -10,7 +10,22 @@ from skport.games.endfield.models import LiveStatus, PlayerIdentity, ResourceMet
 
 
 def build_live_status(data: dict[str, Any], player: PlayerIdentity, preferred: ImageSource) -> LiveStatus:
-    """Expose actual overflow and source-provided refresh/recovery timestamps."""
+    """Extract resource meters and event summaries from a player snapshot.
+
+    Args:
+        data: Card response or its `detail` object.
+        player: Identity associated with this snapshot.
+        preferred: Image preference to retain on the activity report.
+
+    Returns:
+        [LiveStatus][skport.games.endfield.models.progress.LiveStatus]. Absent
+        meter sections become `None`. Missing counts inside a present section
+        default to zero and observed amounts may exceed the maximum.
+
+    Raises:
+        DecodeError: A resource amount or timestamp cannot be decoded.
+        ValidationError: A meter contains an invalid count, such as a negative value.
+    """
     detail = data.get("detail", data)
     stamina = detail.get("dungeon") or {}
     daily = detail.get("dailyMission") or {}

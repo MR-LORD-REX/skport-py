@@ -35,16 +35,28 @@ PROPERTY_IDS = {
     "main": (10000,),
     "sub": (10001,),
 }
+"""Map SKPORT equipment property keys to the affected Enka IDs in each stat line."""
 SLOTS = {
     "bodyEquip": "body",
     "armEquip": "hand",
     "firstAccessory": "edc",
     "secondAccessory": "edc",
 }
+"""Match each character equipment field to the corresponding Enka icon slot marker."""
 
 
 def property_group(key: str) -> tuple[int, ...]:
-    """Expand stable wire property keys, including combined elemental lines."""
+    """Expand a SKPORT equipment line into its canonical property IDs.
+
+    Args:
+        key: Stable property key, optionally prefixed by `equip_attr_` or `equip_`.
+
+    Returns:
+        One or more numeric IDs. A combined line shares one enhancement level.
+
+    Raises:
+        MappingError: No property group is registered for the key.
+    """
     normalized = key.removeprefix("equip_attr_").removeprefix("equip_")
     if normalized not in PROPERTY_IDS:
         raise MappingError("unknown gear property key", context={"property_key": key})
@@ -52,7 +64,14 @@ def property_group(key: str) -> tuple[int, ...]:
 
 
 def rarity(value: Any) -> int | None:
-    """Read a stable rarity tag rather than translated display labels."""
+    """Read a rarity suffix when filtering equipment or weapon candidates.
+
+    Args:
+        value: A service object with a string `key`, or a rarity key itself.
+
+    Returns:
+        The trailing integer, or `None` if the key has no numeric suffix.
+    """
     key = value.get("key", "") if isinstance(value, dict) else str(value or "")
     match = re.search(r"(\d+)$", key)
     return int(match[1]) if match else None
@@ -80,7 +99,26 @@ def resolve_equipment(
     *,
     revision: str,
 ) -> tuple[ResolvedEquipment, tuple[str, ...]]:
-    """Resolve exact structural candidates and retain per-line enhancement slots."""
+    """Match an equipped piece and align its enhancement slots to Enka modifiers.
+
+    Candidates must agree on suit, slot, rarity, base defense and property
+    groups. A whole-number defense can also match a floored template value.
+
+    Args:
+        tables: Snapshot with equipment, suit and localization tables.
+        slot: One of `bodyEquip`, `armEquip`, `firstAccessory` or `secondAccessory`.
+        raw: SKPORT piece containing `equipData` and observed enhancements.
+        revision: Snapshot identifier used in mapping diagnostics.
+
+    Returns:
+        A pair of [ResolvedEquipment][skport.games.endfield.calc.types.ResolvedEquipment]
+        and a tuple of notices for equivalent aliases.
+
+    Raises:
+        MappingError: A suit or item cannot be matched unambiguously, or a
+            property group is unknown.
+        KeyError: The slot has no mapping or required table keys are missing.
+    """
     metadata = raw.get("equipData") or {}
     items = tables["equips"]["Items"]
     suits = tables["equips"]["Suits"]
@@ -129,7 +167,16 @@ def resolve_equipment(
 
 
 def canonical_modifier_slots(item: dict[str, Any]) -> tuple[int, ...]:
-    """Group known combined affixes when an input already contains canonical gear."""
+    """Infer shared stat lines from a canonical equipment template alone.
+
+    Args:
+        item: Enka equipment row with ordered `AttrModifiers`.
+
+    Returns:
+        One slot number per modifier, or an empty tuple without modifiers.
+        Slot zero denotes base defense. Consecutive members of a known combined
+        group share a slot when their formula and value curve agree.
+    """
     modifiers = item.get("AttrModifiers") or []
     slots: list[int] = []
     current = 0

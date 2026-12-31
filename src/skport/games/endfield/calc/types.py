@@ -8,7 +8,17 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class ResolvedEquipment:
-    """An identified gear item with the wire enhancement slots preserved."""
+    """Tie an equipped SKPORT item to its Enka modifiers for calculation.
+
+    Attributes:
+        slot: Character response key such as `bodyEquip` or `firstAccessory`.
+        item_id: Numeric ID of the selected Enka equipment template.
+        record: Template row including its ordered `AttrModifiers`.
+        enhancements: String slot numbers mapped to observed enhancement counts.
+        modifier_slots: Enhancement slot for each modifier in order. Zero selects
+            the first curve value for base defense. Combined lines share a slot.
+        raw: Original piece data, empty when no source record was supplied.
+    """
 
     slot: str
     item_id: int
@@ -20,7 +30,26 @@ class ResolvedEquipment:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedCharacter:
-    """Canonical calculation inputs alongside the original SKPORT character."""
+    """Collect one operator's matched records from a single asset snapshot.
+
+    [resolve_character][skport.games.endfield.resolve.resolver.resolve_character] prepares this
+    input for the static calculator. The dataclass is frozen but references the source mappings.
+
+    Attributes:
+        avatar_id: Numeric ID of the avatar used for all stat calculations.
+        avatar: Enka avatar row containing level curves, attributes and talent data.
+        raw: Original SKPORT character record, including observed progression.
+        weapon_id: Matched weapon template ID, or `None` for an absent weapon.
+        weapon: Weapon template row, or `None` for an absent weapon.
+        equipment: Matched pieces in the resolver's slot order. Empty slots are omitted.
+        weapon_skill_levels: Effective levels aligned with the template's skill list.
+        gem_template_id: Matched essence template ID, if essence metadata was present.
+        gem_terms: Ordered pairs of canonical term IDs and observed point costs.
+        revision: Asset revision supplied by the caller, empty when unspecified.
+        warnings: Notices about equivalent matches retained for diagnostics.
+        display_avatar_id: Variant identified from equivalent unlock nodes, when known.
+        attribute_nodes: Attribute node IDs translated to the calculation avatar.
+    """
 
     avatar_id: int
     avatar: dict[str, Any]
@@ -39,7 +68,15 @@ class ResolvedCharacter:
 
 @dataclass(frozen=True, slots=True)
 class Contribution:
-    """A single source modifier before final aggregation and rounding."""
+    """Record one input to a stat formula before aggregation and rounding.
+
+    Attributes:
+        stat_id: Property ID after converting main and secondary attribute references.
+        value: Amount passed to the named formula stage.
+        formula: Stage such as `BaseAddition` or `BaseFinalMultiplier`.
+        source: Origin assigned by the caller, such as a skill or a derived bonus.
+        original_stat_id: Input property ID before substitution, if recorded.
+    """
 
     stat_id: int
     value: float
@@ -50,7 +87,19 @@ class Contribution:
 
 @dataclass(frozen=True, slots=True)
 class CalculationResult:
-    """Generic stat values, units and enough evidence to audit their origins."""
+    """Hold a static sheet and the evidence used to calculate it.
+
+    The client converts this record into a [StatBlock][skport.games.endfield.models.stats.StatBlock]
+    with display labels and icons.
+
+    Attributes:
+        values: Final amounts keyed by numeric property ID. Flat values are floored.
+        units: Presentation unit per property, including `number` for unknown IDs.
+        contributions: Individual modifier inputs in application order.
+        main_attribute: Property ID used for the main attribute attack bonus.
+        sub_attribute: Property ID used for the secondary attribute attack bonus.
+        warnings: Notices passed through from the resolved loadout.
+    """
 
     values: dict[int, float | int]
     units: dict[int, str]

@@ -9,7 +9,18 @@ from skport.errors import ConfigError, MappingError
 
 
 def observed_skill_level(value: Any) -> int:
-    """Validate an observed effective level without truncating fractional input."""
+    """Validate an effective skill level before using it as a curve index.
+
+    Args:
+        value: Observed nonnegative integer, integral float or integer string.
+
+    Returns:
+        The converted integer. Zero indicates an inactive skill.
+
+    Raises:
+        ConfigError: Conversion fails or the value is boolean, negative or a
+            fractional float.
+    """
     try:
         level = int(value)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -24,7 +35,22 @@ def ordered_weapon_skills(
     raw: dict[str, Any],
     weapon: dict[str, Any],
 ) -> tuple[dict[str, Any], ...]:
-    """Return wire skill entries in the canonical order used by calculation."""
+    """Align observed skill records to the weapon template without positional guesses.
+
+    Args:
+        tables: Canonical tables containing the skill rows.
+        raw: SKPORT weapon record with `skills` and `weaponData.skillInfos`.
+        weapon: Enka weapon row with its ordered `SkillList` and icon.
+
+    Returns:
+        Original skill dictionaries ordered by canonical skill ID sequence.
+        Returns an empty tuple if no skill list was observed. Tagged skills use
+        their gem tag and untagged skills use the weapon's passive key.
+
+    Raises:
+        MappingError: Counts differ, a canonical skill is missing or any skill
+            lacks exactly one unused match.
+    """
     provided = raw.get("skills") or []
     if not provided:
         return ()

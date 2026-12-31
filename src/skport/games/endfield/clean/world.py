@@ -40,7 +40,21 @@ def _numeric_fields(
 
 
 def build_regions(domains: list[dict[str, Any]], preferred: ImageSource) -> list[RegionProgress]:
-    """Keep separate exploration categories, settlement meters and officer icons."""
+    """Convert domain records to regions, settlements and exploration meters.
+
+    Args:
+        domains: Ordered entries from the card's `domain` array.
+        preferred: Artwork preference for assigned settlement officers.
+
+    Returns:
+        A list of [RegionProgress][skport.games.endfield.models.world.RegionProgress]
+        in input order. Absent or null numeric fields are omitted at construction,
+        so `model_fields_set` distinguishes defaults from observed zeroes.
+
+    Raises:
+        DecodeError: A numeric value or timestamp cannot be decoded.
+        ValidationError: A counter, level or image fails validation.
+    """
     regions = []
     for domain in domains:
         money = domain.get("moneyMgr") or {}
@@ -115,7 +129,21 @@ def build_regions(domains: list[dict[str, Any]], preferred: ImageSource) -> list
 
 
 def build_factory_state(data: dict[str, Any], player: PlayerIdentity, preferred: ImageSource) -> FactoryState:
-    """Normalize regional factory state and cabin crew from a player snapshot."""
+    """Collect regional progress and spaceship rooms for a player.
+
+    Args:
+        data: Card data or its `detail` mapping with optional domains and spaceship.
+        player: Identity of the role represented in the card.
+        preferred: Image preference for officers and crew.
+
+    Returns:
+        [FactoryState][skport.games.endfield.models.world.FactoryState] with
+        regions, cabins and the available card save time. Missing lists become empty.
+
+    Raises:
+        DecodeError: A number or timestamp is malformed.
+        ValidationError: A nested model rejects a field such as a negative level or invalid URL.
+    """
     detail = data.get("detail", data)
     cabins = [
         Cabin(

@@ -19,7 +19,25 @@ def build_equipment_sets(
     preferred: ImageSource,
     locale: str,
 ) -> list[EquipmentSet]:
-    """Preserve wire set information even when canonical data is unavailable."""
+    """Group worn pieces by suit and attach declared static set effects.
+
+    Args:
+        raw: SKPORT character containing the equipped pieces.
+        resolved: Matched gear and avatar, or `None` to rely on service suit IDs.
+        tables: Optional snapshot tables for names, icons and skill effects.
+        preferred: Preferred image provider for suit icons.
+        locale: Localization table to use if the service omits a name. A missing
+            language table falls back to English.
+
+    Returns:
+        A list of [EquipmentSet][skport.games.endfield.models.equipment_set.EquipmentSet]
+        in first-seen order, including inactive sets. Use `active` before
+        applying any effects.
+
+    Raises:
+        AssetError: A canonical suit icon path is invalid.
+        ValidationError: An image, modifier or set fails model validation.
+    """
     found = {piece.slot: piece for piece in resolved.equipment} if resolved else {}
     grouped: dict[str, EquipmentSet] = {}
     for slot in SLOTS:

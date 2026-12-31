@@ -36,8 +36,13 @@ _STATS = {
 }
 _STAT_KEYS = {name: key for key, names in _STATS.items() for name in names}
 _DETAIL_HEADERS = {
-    "initial data", "attribute increase", "max data",
-    "ステータス", "기본 능력치", "능력치 증가", "최대 레벨 능력치",
+    "initial data",
+    "attribute increase",
+    "max data",
+    "ステータス",
+    "기본 능력치",
+    "능력치 증가",
+    "최대 레벨 능력치",
 }
 _RARITY = re.compile(r"rarity_([1-9][0-9]*)")
 _MEASUREMENT = re.compile(r"([+\-−]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)\s*(%|s|초|秒)?")
@@ -74,8 +79,11 @@ def _column_values(
 
 def _source(page: WikiPage, section: WikiSection, entry: WikiEntry, table: WikiBlock) -> WikiCellSource:
     return WikiCellSource(
-        article_id=page.summary.id, locale=page.summary.locale, section_id=section.id,
-        entry_id=entry.id, block_id=table.id,
+        article_id=page.summary.id,
+        locale=page.summary.locale,
+        section_id=section.id,
+        entry_id=entry.id,
+        block_id=table.id,
     )
 
 
@@ -153,24 +161,44 @@ def _skill_reference(page: WikiPage, section: WikiSection, entry: WikiEntry) -> 
 
 
 def wiki_operator(page: WikiPage, *, requested_locale: str | None = None) -> WikiOperatorReference:
-    """Project published attributes and metrics without calculating a player build."""
+    """Extract published operator attributes and skill metrics from a wiki page.
+
+    Args:
+        page: Parsed article from the Operators category.
+        requested_locale: Original language requested before an optional fallback.
+            Defaults to the article locale.
+
+    Returns:
+        A [WikiOperatorReference][skport.games.endfield.models.wiki_operator.WikiOperatorReference]
+        with level snapshots, rank values, profile details and issues for
+        unrecognized sections. These describe the published operator template.
+
+    Raises:
+        ConfigError: The article belongs to a different category.
+    """
     require_operator(page)
     issues = page.issues.copy()
     stats = _stat_snapshots(page, [s for s in page.sections if label(s.title) in LEVEL_SECTIONS], issues)
     skills = [
         _skill_reference(page, section, entry)
-        for section in page.sections if label(section.title) in SKILL_SECTIONS
+        for section in page.sections
+        if label(section.title) in SKILL_SECTIONS
         for entry in section.entries
     ]
     if not stats:
-        issues.append(ModelIssue(code="wiki_stats_unavailable", message="No recognized level stats", path="stats"))
+        issues.append(
+            ModelIssue(code="wiki_stats_unavailable", message="No recognized level stats", path="stats")
+        )
     if not skills:
-        issues.append(ModelIssue(code="wiki_skills_unavailable", message="No recognized combat skills", path="skills"))
+        issues.append(
+            ModelIssue(code="wiki_skills_unavailable", message="No recognized combat skills", path="skills")
+        )
     for skill in skills:
         if not skill.ranks:
             issues.append(
                 ModelIssue(
-                    code="wiki_skill_ranks_unavailable", message="No recognized rank columns",
+                    code="wiki_skill_ranks_unavailable",
+                    message="No recognized rank columns",
                     path=f"skills.{skill.section_id}.{skill.id}",
                 )
             )

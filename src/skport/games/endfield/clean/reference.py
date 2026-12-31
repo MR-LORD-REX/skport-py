@@ -41,7 +41,21 @@ class _BulletinText(HTMLParser):
 
 
 def enum_catalog(data: Any, locale: str, preferred: ImageSource) -> EnumCatalog:
-    """Preserve each service group with its keys and localized values."""
+    """Group keyed enum entries from the localized game metadata response.
+
+    Args:
+        data: Decoded mapping of group names to entries.
+        locale: Language code of this response.
+        preferred: Artwork preference for label icons.
+
+    Returns:
+        An [EnumCatalog][skport.games.endfield.models.reference.EnumCatalog].
+        Only list-valued groups and object entries with a nonempty key are included.
+
+    Raises:
+        DecodeError: The top-level response is not an object.
+        ValidationError: A label's image fails validation.
+    """
     groups = {
         key: [semantic(row, preferred) for row in value if isinstance(row, dict) and row.get("key")]
         for key, value in wire_object(data, "game enums").items()
@@ -51,7 +65,20 @@ def enum_catalog(data: Any, locale: str, preferred: ImageSource) -> EnumCatalog:
 
 
 def notices(data: Any, locale: str) -> list[Notice]:
-    """Read the bulletin list and turn its HTML into plain display text."""
+    """Extract readable bulletin text and optional links from news data.
+
+    Args:
+        data: Decoded bulletin object containing a `list` of stories.
+        locale: Language code to retain on each story.
+
+    Returns:
+        A list of [Notice][skport.games.endfield.models.reference.Notice] records in
+        source order. Block boundaries become line breaks. Script and style text
+        is skipped and the story link takes precedence over the jump button.
+
+    Raises:
+        DecodeError: The response shape, story content or publication time is invalid.
+    """
     raw = wire_object(data, "news")
     result = []
     for value in wire_list(raw.get("list"), "news stories"):
@@ -64,14 +91,16 @@ def notices(data: Any, locale: str) -> list[Notice]:
         link = content.get("url") or content.get("link")
         if not link and isinstance(button, dict):
             link = button.get("url") or button.get("link")
-        result.append(Notice(
-            id=str(row.get("cid") or ""),
-            title=str(row.get("title") or ""),
-            header=str(row.get("header") or ""),
-            text=parser.text(),
-            category=str(row.get("tab") or ""),
-            locale=locale,
-            published_at=timestamp(row.get("startAt")),
-            url=link if isinstance(link, str) and link else None,
-        ))
+        result.append(
+            Notice(
+                id=str(row.get("cid") or ""),
+                title=str(row.get("title") or ""),
+                header=str(row.get("header") or ""),
+                text=parser.text(),
+                category=str(row.get("tab") or ""),
+                locale=locale,
+                published_at=timestamp(row.get("startAt")),
+                url=link if isinstance(link, str) and link else None,
+            )
+        )
     return result

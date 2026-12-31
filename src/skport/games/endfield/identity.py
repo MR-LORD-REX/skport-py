@@ -11,7 +11,30 @@ from skport.errors import ConfigError, DecodeError, TargetNotFound
 
 @dataclass(frozen=True, slots=True)
 class Role:
-    """An Endfield role within one account's binding list."""
+    """An immutable Endfield role from an account's game bindings.
+
+    Use `Role(role_id, server_id)` as an owner selector. Owner methods check
+    that pair against the supplied token's bindings and use the matched role.
+    [parse_roles][skport.games.endfield.identity.parse_roles] fills in any
+    additional metadata available in the binding response.
+
+    Attributes:
+        role_id: Required game UID, converted to a trimmed string.
+        server_id: Required server identifier, converted to a trimmed string.
+        nickname: In-game name, empty if absent.
+        level: Reported role level, defaulting to zero.
+        is_default: Whether this role is the default within its account.
+        is_banned: Ban flag reported by the service. Selection retains
+            flagged roles.
+        server_type: Service's server type, empty if absent.
+        server_name: Server display name, empty if absent.
+        account_uid: UID of the binding containing this role, empty if absent.
+        is_default_binding: Whether the account is selected for Endfield.
+            `None` means the response supplied no account selection flag.
+
+    Raises:
+        ConfigError: Either required identifier is null, boolean or blank.
+    """
 
     role_id: str
     server_id: str
@@ -25,29 +48,59 @@ class Role:
     is_default_binding: bool | None = None
 
     def __post_init__(self) -> None:
+        """Validate and normalize the role and server IDs before using this frozen record."""
         object.__setattr__(self, "role_id", _identifier(self.role_id, "role_id"))
         object.__setattr__(self, "server_id", _identifier(self.server_id, "server_id"))
 
     @property
     def game_role(self) -> str:
-        """Return the owner-role header used by Endfield endpoints."""
+        """Format this role for owner requests.
+
+        Returns:
+            The computed header string `3_<roleId>_<serverId>`.
+        """
         return f"3_{self.role_id}_{self.server_id}"
 
 
 @dataclass(frozen=True, slots=True)
 class Target:
-    """A public SKPORT user, game role UID, and server combination."""
+    """Immutable identifiers for one player's Endfield card.
+
+    [resolve][skport.games.endfield.client.EndfieldClient.resolve] checks
+    public bindings and returns a target ready for raw card requests.
+    Direct construction only normalizes the three identifiers to trimmed
+    strings. It performs no network lookup.
+
+    Attributes:
+        user_id: SKPORT community ID.
+        role_id: Endfield game UID associated with the community account.
+        server_id: Server identifier for that game UID.
+
+    Raises:
+        ConfigError: Any identifier is null, boolean or blank.
+    """
 
     user_id: str
     role_id: str
     server_id: str
 
     def __post_init__(self) -> None:
+        """Normalize the three IDs and reject null, boolean or blank values."""
         for field_name in ("user_id", "role_id", "server_id"):
             object.__setattr__(self, field_name, _identifier(getattr(self, field_name), field_name))
 
     def query(self) -> dict[str, str]:
-        """Return the target parameters required by public card endpoints."""
+        """Build query parameters for public card and report requests.
+
+        Returns:
+            A new dictionary mapping `roleId`, `serverId` and `userId` to
+            their normalized string values.
+
+        Examples:
+            >>> from skport import Target
+            >>> Target("123", "456", "2").query()
+            {'roleId': '456', 'serverId': '2', 'userId': '123'}
+        """
         return {"roleId": self.role_id, "serverId": self.server_id, "userId": self.user_id}
 
 
@@ -59,7 +112,28 @@ def _identifier(value: Any, field_name: str) -> str:
 
 
 def parse_roles(data: Mapping[str, Any]) -> tuple[Role, ...]:
-    """Extract roles without conflating account and per-account role defaults."""
+    """Extract Endfield roles across all non-deleted account bindings.
+
+    The app's `defaultUid` takes precedence over each binding's `isDefault`.
+    Within a binding, a complete `defaultRole` pair takes precedence over
+    individual role flags. Entries without a truthy role ID or with a missing
+    server ID are skipped.
+
+    Args:
+        data: Decoded `data` object returned by
+            [binding][skport.api.raw.SkportAPI.binding].
+
+    Returns:
+        A tuple of [Role][skport.games.endfield.identity.Role] objects in
+        encounter order, possibly empty. For duplicate role, server and
+        account triples the last record supplies the values.
+
+    Raises:
+        DecodeError: The response or a binding, default role, app or role
+            entry has an unexpected object shape.
+        ConfigError: A retained role has an invalid role or server identifier.
+        ValueError: A level string cannot be converted to an integer.
+    """
     if not isinstance(data, Mapping):
         raise DecodeError("game binding data must be an object")
     result: dict[tuple[str, str, str], Role] = {}
@@ -114,7 +188,34 @@ def select_role(
     role_id: str | int | None = None,
     server_id: str | int | None = None,
 ) -> Role:
-    """Select explicit roles across accounts, or the default account's role."""
+    """Select one role using exact filters or the account defaults.
+
+    A single match always wins. Without filters, multiple matches are
+    narrowed to the selected account and then its default role. A unique
+    role default across accounts is accepted when all account selection
+    flags are absent. Explicit filters must identify a unique match on
+    their own.
+
+    Args:
+        roles: Candidate roles, usually from `parse_roles()`.
+        role_id: Optional game UID matched by its string representation.
+        server_id: Optional server ID matched by its string representation.
+
+    Returns:
+        The matching [Role][skport.games.endfield.identity.Role] from `roles`.
+
+    Raises:
+        TargetNotFound: No role matches, or the selection remains ambiguous.
+
+    Examples:
+        >>> from skport import Role
+        >>> from skport.games.endfield.identity import select_role
+        >>> roles = (Role("456", "2", is_default=True), Role("789", "3"))
+        >>> select_role(roles).role_id
+        '456'
+        >>> select_role(roles, server_id=3).game_role
+        '3_789_3'
+    """
     candidates = [
         role
         for role in roles

@@ -67,10 +67,28 @@ def _passives(sheet: StatSheet, resolved: ResolvedCharacter) -> float:
 
 
 def calculate_character(tables: dict[str, Any], resolved: ResolvedCharacter) -> CalculationResult:
-    """Calculate static sheet values without copying display text into arithmetic.
+    """Compute an operator's static sheet from a resolved loadout.
 
-    Conditional combat effects are not synthesized from descriptions. The result
-    retains every declared static property and its contribution provenance.
+    Apply growth, potential, weapon skills, equipment, set bonuses, unique
+    attribute unlocks and supported passive effects. Derived bonuses use whole
+    attribute values. Conditional combat effects in descriptions are excluded.
+
+    Args:
+        tables: Enka tables from the same snapshot used to resolve the operator.
+        resolved: Character and gear matched by
+            [resolve_character][skport.games.endfield.resolve.resolver.resolve_character].
+
+    Returns:
+        A [CalculationResult][skport.games.endfield.calc.types.CalculationResult]
+        with property values, units, individual contributions and resolver warnings.
+
+    Raises:
+        ConfigError: A character, weapon, skill or enhancement level is invalid
+            for its curve, or a modifier is non-finite.
+        MappingError: A referenced curve, skill, skill value, set or unlock is absent.
+        UnsupportedFormula: A modifier uses an unknown formula stage.
+        ValueError: The supplied modifier slots or effective skill levels have a
+            different length from their corresponding template entries.
     """
     avatar = resolved.avatar
     raw = resolved.raw

@@ -41,7 +41,27 @@ def build_talents(
     tables: dict[str, Any] | None,
     preferred: ImageSource,
 ) -> TalentTree:
-    """Keep each node and every stat on multi-property attribute unlocks."""
+    """Combine talent definitions, observed unlocks and potential tiers.
+
+    Args:
+        raw_character: Character with talent definitions and observed node IDs.
+        resolved: Matched avatar with canonical attribute nodes, or `None`.
+        tables: Optional snapshot argument. This step reads canonical data
+            directly from the resolved avatar.
+        preferred: Preferred artwork provider for talent icons.
+
+    Returns:
+        A [TalentTree][skport.games.endfield.models.talents.TalentTree] with
+        recorded unlock IDs and at least five potential tiers. Attribute nodes
+        require exact IDs. Later numbered combat or base tiers also unlock
+        earlier tiers of the same node.
+
+    Raises:
+        ValueError: Canonical and observed attribute node sequences are misaligned.
+        DecodeError: An observed level or modifier is not a finite number.
+        AssetError: A canonical icon path is invalid.
+        ValidationError: A talent, potential or icon fails model validation.
+    """
     metadata = raw_character.get("charData") or {}
     state = raw_character.get("talent") or {}
     unlocked = {
