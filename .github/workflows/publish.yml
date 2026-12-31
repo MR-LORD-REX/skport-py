@@ -3,7 +3,7 @@ name: Publish release
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]*"
 
 permissions: {}
 
@@ -14,21 +14,22 @@ concurrency:
 jobs:
   build:
     name: Validate and build
+    if: github.ref_type == 'tag' && github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       package_name: ${{ steps.tag.outputs.package_name }}
-      version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       checksum_sha256: ${{ steps.distributions.outputs.checksum_sha256 }}
     steps:
       - name: Check out the tagged source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       - name: Install version validation dependency
@@ -38,24 +39,36 @@ jobs:
         run: python .github/scripts/release.py check-tag
       - name: Test release validation
         run: python -m unittest discover -s .github/scripts -p test_release.py
-      - name: Install packaging tools
-        run: python -m pip install build twine
+      - name: Install package, verification and packaging tools
+        run: python -m pip install -e ".[dev,docs]" twine
+      - run: python -m pytest -q
+      - run: python -m ruff check src examples tests scripts .github/scripts
+      - run: python -m ruff format --check src examples tests scripts .github/scripts
+      - run: python -m mypy src/skport examples
+      - run: python -m mkdocs build --strict
+      - run: python scripts/check_docs.py
       - name: Build wheel and source archive
         run: python -m build
       - name: Validate package metadata
-        run: python -m twine check dist/*
+        run: python -m twine check --strict dist/*
       - name: Verify distribution versions and checksums
         id: distributions
-        run: python .github/scripts/release.py check-dist
-      - name: Stage release files
+        run: python .github/scripts/release.py check-dist --checksums SHA256SUMS
+      - name: Test the wheel using the source archive's offline suite
         run: |
-          mkdir -p release-artifacts/dist
-          cp dist/* release-artifacts/dist/
+          python -m pip install --no-deps --force-reinstall dist/*.whl
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz --strip-components=1 -C "$RUNNER_TEMP/sdist"
+          cd "$RUNNER_TEMP/sdist"
+          python -I -m pytest -q -o pythonpath= tests
       - name: Store verified release files
-        uses: actions/upload-artifact@v4
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ github.ref_name }}
-          path: release-artifacts/
+          name: release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/
+            SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -63,35 +76,30 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
+    permissions:
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/${{ needs.build.outputs.package_name }}
+      url: https://pypi.org/project/${{ needs.build.outputs.package_name }}/
     steps:
       - name: Download verified release files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-${{ github.ref_name }}
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
           path: release-artifacts
-      - name: Verify downloaded files
+      - name: Check distribution hashes
         working-directory: release-artifacts
         env:
-          EXPECTED_CHECKSUM_SHA256: ${{ needs.build.outputs.checksum_sha256 }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.checksum_sha256 }}
         run: |
-          python - <<'PY'
-          import hashlib
-          import os
-          from pathlib import Path
-          actual = hashlib.sha256(Path("SHA256SUMS").read_bytes()).hexdigest()
-          if actual != os.environ["EXPECTED_CHECKSUM_SHA256"]:
-              raise SystemExit("Checksum manifest differs from the validated build")
-          PY
+          printf '%s  SHA256SUMS\n' "$MANIFEST_SHA256" | sha256sum --check --strict -
           sha256sum --check --strict SHA256SUMS
       - name: Publish verified distributions
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          user: __token__
-          password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: release-artifacts/dist/
           attestations: true
 
@@ -103,23 +111,18 @@ jobs:
       contents: write
     steps:
       - name: Download verified release files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-${{ github.ref_name }}
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
           path: release-artifacts
       - name: Verify downloaded files
         working-directory: release-artifacts
         env:
-          EXPECTED_CHECKSUM_SHA256: ${{ needs.build.outputs.checksum_sha256 }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.checksum_sha256 }}
         run: |
-          python - <<'PY'
-          import hashlib
-          import os
-          from pathlib import Path
-          actual = hashlib.sha256(Path("SHA256SUMS").read_bytes()).hexdigest()
-          if actual != os.environ["EXPECTED_CHECKSUM_SHA256"]:
-              raise SystemExit("Checksum manifest differs from the validated build")
-          PY
+          printf '%s  SHA256SUMS\n' "$MANIFEST_SHA256" | sha256sum --check --strict -
           sha256sum --check --strict SHA256SUMS
       - name: Create release and upload distributions
         env:

@@ -1,4 +1,4 @@
-"""Release checks run in CI without the ignored local test suite."""
+"""Test tag, package metadata and checksum validation using temporary distributions."""
 
 from __future__ import annotations
 
