@@ -44,7 +44,7 @@ for section in page.sections:
     print(section.title, section.text)
 ```
 
-`WikiPage` exposes the quote, bio, overview fields, skill entries and lore when
+[WikiPage][skport.games.endfield.models.wiki.WikiPage] exposes the quote, bio, overview fields, skill entries and lore when
 the article provides them. The ordered sections retain inline formatting,
 lists, table spans, links, images and media. `index` lets the parser resolve
 references from a previously loaded batch or catalog. An unresolved reference
@@ -73,7 +73,10 @@ calculated player stats and loadouts, see the [character build guide](character-
 When the requested locale has no article, they retry in that language.
 `requested_locale` records the original request and `summary.locale` identifies
 the article used. An existing partial translation returns the sections it
-publishes.
+publishes. The operator and material parsers recognize specific table headings
+in English, Japanese and Korean. With other locales or unfamiliar headings,
+inspect `issues`, `missing_groups` on upgrade guides and the original
+[article blocks](../models/wiki-blocks.md) for available information.
 
 ## Prepare an upgrade guide
 
@@ -143,5 +146,5 @@ failures or ambiguous joins. The endpoint covers operators, weapons, gear and
 tactical items. A separate material balance is required to compute upgrade
 shortfalls. See [owner accounts](owner-accounts.md) for role selection.
 
-See the runnable [wiki example](https://github.com/MR-LORD-REX/skport-py/blob/main/examples/wiki.py)
+See the [method signatures](../clients/endfield/wiki.md), [wiki example](https://github.com/MR-LORD-REX/skport-py/blob/main/examples/wiki.py)
 and [banners example](https://github.com/MR-LORD-REX/skport-py/blob/main/examples/banners.py).

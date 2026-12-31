@@ -1,11 +1,9 @@
 # Public profiles
 
 Use a target's SKPORT ID to inspect the Endfield data they expose. Your configured
-account tokens authenticate requests as viewers; they do not determine which
-public player is selected.
+account tokens authenticate requests as viewers. The SKPORT ID selects the player.
 
-Your viewer token can come from a separate SKPORT account; it does not need an
-Endfield binding. See [Account tokens](../getting-started/account-tokens.md) for
+Your viewer token can come from a separate SKPORT account without an Endfield binding. See [Account tokens](../getting-started/account-tokens.md) for
 the official token endpoint and separate public/owner account setup.
 
 The examples below run inside an open `SkportClient` context. See the
@@ -34,7 +32,7 @@ or no suitable Endfield binding is available.
 ## Select the game account
 
 Omit `role_id` to discover the default visible Endfield role. If a player has
-multiple roles, select a particular UID and server explicitly:
+multiple roles, supply both the UID and the server to disambiguate.
 
 ```python
 user = await client.endfield.verify_skid(
@@ -52,7 +50,7 @@ card = await client.endfield.profile(
 
 The selected UID and server are checked against that target's visible bindings.
 A supplied game UID cannot substitute for the SKPORT ID. If no unique default
-can be selected, the client raises `TargetNotFound`; provide explicit filters.
+can be selected, the client raises `TargetNotFound`. Provide explicit filters.
 
 ## Read a player card
 
@@ -72,7 +70,7 @@ indicates whether those counts agree when the source provides an ownership
 total. It can be `None` if the information is unavailable.
 
 Read `showcase_ids` for the player's configured showcase IDs. To request only
-those characters in configured order:
+those characters in configured order, set `showcase_only=True`.
 
 ```python
 showcase = await client.endfield.characters(
@@ -96,8 +94,7 @@ print(social.skport_username, social.biography)
 print(social.avatar.url, social.counts.followers)
 ```
 
-For the previous raw social response from `profile()`, call
-`skport_profile(skport_id, raw=True)`.
+For the decoded social response, call `skport_profile(skport_id, raw=True)`.
 
 ## Activity and progression reports
 
@@ -111,7 +108,6 @@ contract = await client.endfield.contract(skport_id=skport_id)
 These methods return `LiveStatus`, `FactoryState`, `MonumentState`, and
 `ContractState`. They accept the same public `role_id`, `server_id`, and `lang`
 selection. Optional fields and empty collections represent information the
-service did not supply. Resource counters may exceed their maximum; use the
-reported values rather than assuming every progress ratio is at most one.
+service did not supply. Resource counters can exceed their maximum, so progress ratios may exceed one.
 
-See the [Endfield reference](../reference/endfield.md) for method parameters.
+See the [Endfield reference](../clients/endfield/index.md) for method parameters.

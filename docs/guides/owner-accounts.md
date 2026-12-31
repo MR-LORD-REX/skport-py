@@ -1,7 +1,8 @@
 # Owner accounts
 
-Owner methods operate on the account identified by the token supplied to that
-method. They do not select an arbitrary viewer from the public token pool.
+Owner methods read private records using the account token supplied to the
+method. The SDK can also use the viewer pool for public metadata, including
+localized equipment labels and wiki entries for enriched inventories.
 
 Follow [Account tokens](../getting-started/account-tokens.md) to sign in with your
 game account and retrieve its token from the official SKPORT website. You can
@@ -21,17 +22,17 @@ print(owner.game_uid, owner.in_game_name, owner.server_id)
 ```
 
 Verification uses fresh SKPORT binding and social-profile reads. The result
-contains public identity information, not the token or intermediate credentials.
+contains social and game identity fields. Credentials stay with the API.
 The account must have a suitable Endfield binding.
 
 ## Select a bound role
 
-When the owner has multiple Endfield roles, supply a `Role`:
+Use a [Role][skport.games.endfield.identity.Role] to select among several bindings.
 
 ```python
 from skport import Role
 
-role = Role(game_uid, server_id)
+role = Role(role_id=game_uid, server_id=server_id)
 owner = await client.endfield.verify_token(owner_token, role=role)
 ```
 
@@ -59,12 +60,12 @@ build = await client.endfield.owned_character(
 
 The returned card has `source_scope="owner"`. Roster selection uses the owner's
 returned records, without applying the public showcase filter. The SDK still
-reports the source's actual response; it does not manufacture missing records.
+depends on the records supplied by the service.
 
 `owned_character()` accepts exactly one of `char_id`, `name`, or `index`.
 Its default `full=True` reads the individual owner character endpoint.
 `full=False` uses the owner's card record. The optional `operator_id` supplies
-the endpoint's additional operator query field; it does not replace the selector.
+the additional operator query field on full reads. The selector is still required.
 
 Normalized direct ID lookup also reads the owner's card so that `build.owner`
 includes the in-game name. `raw=True` keeps the direct character request without
@@ -78,8 +79,9 @@ builds use the same local assets and stat pipeline as public builds.
 
 ```python
 activity = await client.endfield.owned_activity(token=owner_token, role=role)
-print(activity.sanity.current, activity.sanity.maximum)
-print(activity.sanity.recovery_at)
+if activity.sanity is not None:
+    print(activity.sanity.current, activity.sanity.maximum)
+    print(activity.sanity.recovery_at)
 ```
 
 `owned_activity()` returns normalized `LiveStatus` using the same resource
@@ -96,9 +98,14 @@ attendance = await client.endfield.attendance(token=owner_token, role=role, raw=
 print(len(inventory.operators), len(attendance.available_days))
 ```
 
-Use `raw=False` for typed results. The default `raw=True` returns the decoded
-service response. To claim the account's daily attendance reward, call
-`check_in()` explicitly.
+Use `raw=False` for a typed [Inventory][skport.games.endfield.models.inventory.Inventory]
+or [AttendanceStatus][skport.games.endfield.models.attendance.AttendanceStatus].
+The default `raw=True` returns the decoded service response.
+
+!!! warning "Claiming a reward changes the account"
+    Only run the following code when you intend to claim today's attendance
+    reward. The SDK sends the claim once. After a timeout, check the account
+    state before deciding whether to try again.
 
 ```python
 result = await client.endfield.check_in(token=owner_token, role=role, raw=False)
@@ -107,7 +114,28 @@ for award, reward in zip(result.awards, result.rewards, strict=True):
 ```
 
 `check_in()` sends one write attempt. An explicit already-claimed response
-raises `AlreadyCheckedIn`.
+raises [AlreadyCheckedIn][skport.errors.AlreadyCheckedIn].
+
+### Check the calendar after a timeout
+
+A timeout can leave the outcome of a claim unknown. A normal `attendance()`
+read can still return the calendar from before the claim. Request a fresh
+calendar for the same role with
+[`raw.attendance()`][skport.games.endfield.api.EndfieldRawAPI.attendance],
+then [normalize it][skport.games.endfield.clean.attendance.attendance_status]
+to inspect the service's current flags.
+
+```python
+from skport.games.endfield.clean.attendance import attendance_status
+
+fresh = await client.endfield.raw.attendance(token=owner_token, role=role, ttl=0)
+calendar = attendance_status(fresh, client.config.icon_source)
+print(calendar.has_today, len(calendar.available_days))
+```
+
+`ttl=0` bypasses the calendar cache for this read and leaves older entries
+untouched. If the result is still unclear, check the account in SKPORT before
+attempting another claim.
 
 ## Pull records
 

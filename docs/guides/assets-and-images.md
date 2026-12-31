@@ -18,7 +18,7 @@ the saved snapshot by default.
 
 ## Update assets explicitly
 
-Within an open main client:
+Call this on an open main client.
 
 ```python
 update = await client.update_assets()
@@ -46,9 +46,12 @@ async with SkportClient(tokens=tokens, config=config) as client:
     build = await client.endfield.character(skport_id=skport_id, index=0)
 ```
 
-Without `assets_dir`, the SDK uses a writable user cache under `skport/enka`.
-`assets_ref` defaults to `"master"`; supply a branch or complete commit to choose
-the upstream source for downloads and updates.
+By default, [`default_asset_path()`][skport.assets.store.default_asset_path] creates
+`.sk_assets` in the process's current working directory. Set `assets_dir`
+explicitly for read-only working directories or to share a snapshot across runs.
+`assets_ref` defaults to `"master"`. Supply a branch or full 40-digit commit ID
+to choose the upstream source for downloads and updates. After changing it,
+call `update_assets()` to replace a previously cached revision.
 
 ## Continue during an Enka outage
 
@@ -56,18 +59,22 @@ If the snapshot already contains a character and its loadout, the SDK can return
 that build and calculated stats while Enka is unavailable. Player requests still
 use SKPORT, and artwork can use the retained SKPORT URLs.
 
-To prohibit Enka asset requests:
+Use the following settings to prohibit Enka asset requests.
 
 ```python
+from pathlib import Path
+
+from skport import ClientConfig, ImageSource
+
 config = ClientConfig(
     assets_dir=Path(".skport-assets"),
     assets_offline=True,
-    icon_source="skport",
+    icon_source=ImageSource.SKPORT,
 )
 ```
 
 Prepare a valid snapshot before enabling this setting. `assets_offline=True`
-blocks canonical downloads and `update_assets()`; SKPORT requests continue.
+blocks canonical downloads and `update_assets()`. SKPORT requests continue.
 New characters or equipment absent from that snapshot can return partial builds.
 Image links alone do not establish their canonical stats.
 
@@ -78,21 +85,23 @@ retain usable cached data.
 ## Select an image source
 
 ```python
+from skport import SkportClient
+from skport.games.endfield.models import CharacterBuild
+
 async with SkportClient(tokens=tokens, icon_source="enka") as client:
     build = await client.endfield.character(skport_id=skport_id, index=0)
+    assert isinstance(build, CharacterBuild)
     print(build.images.splash.url)
     print(build.images.splash.skport, build.images.splash.enka)
 ```
 
-Each `ImageLinks` object exposes:
-
-- `skport` and `enka`: available candidate URLs.
-- `preferred`: configured source preference.
-- `effective_source`: source selected from nonempty candidates, or `None`.
-- `url`: selected URL, or `None`.
+Each [ImageLinks][skport.games.endfield.models.images.ImageLinks] retains
+both the `skport` and `enka` candidate URLs. Read `preferred` for the configured
+preference, `effective_source` for the actual selection and `url` for the
+chosen link. The latter two can be `None`.
 
 If the preferred candidate is absent, the model selects the available
-alternative. This checks metadata presence, not HTTP availability. The SDK does
+alternative. The choice depends on the recorded URLs. The SDK does
 not download or probe bitmap images. An application can read a specific
 candidate directly, download it, and apply its own image cache or fallback.
 
@@ -104,10 +113,12 @@ and colors.
 ## Require complete calculation data
 
 ```python
-config = ClientConfig(missing_assets="raise")
+from skport import ClientConfig, MissingAssetPolicy
+
+config = ClientConfig(missing_assets=MissingAssetPolicy.RAISE)
 ```
 
 This propagates canonical resolution or calculation errors instead of returning
 a partial build. Use `calculate_stats=False` to skip arithmetic while retaining
-available canonical metadata. See [character builds](character-builds.md) for
+available canonical metadata. Resolution still loads tables in that mode. See [character builds](character-builds.md) for
 the calculation's static scope.

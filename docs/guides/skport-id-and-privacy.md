@@ -17,8 +17,8 @@ beside that number, as marked in the screenshot, and use the copied value as
 `SKPORT_ID` or the client's `skport_id` argument.
 
 <figure class="app-screenshot">
-  <a href="../assets/imgs/skport-id.png" target="_blank" rel="noopener noreferrer">
-    <img src="../assets/imgs/skport-id.webp" alt="SKPORT profile screen with the profile tab circled and an arrow pointing to the ID beneath the username." width="720" height="1474" loading="lazy" />
+  <a href="../../assets/imgs/skport-id.png" target="_blank" rel="noopener noreferrer">
+    <img src="../../assets/imgs/skport-id.webp" alt="SKPORT profile screen with the profile tab circled and an arrow pointing to the ID beneath the username." width="720" height="1474" loading="lazy" />
   </a>
   <figcaption>Open your profile and copy the number beneath your username. Select the image to view the original.</figcaption>
 </figure>
@@ -28,7 +28,7 @@ different from the **account token** used to authenticate SDK requests and from
 your in-game UID. Obtain that token through the official website as described in
 [Account tokens](../getting-started/account-tokens.md).
 
-## Global privacy: allow access to your card
+## Global card visibility
 
 The **1.x screenshots** show the global card visibility controls. Configure these
 before changing individual sections.
@@ -45,20 +45,20 @@ while your game account's token stays out of the public pool.
 
 <div class="screenshot-grid">
   <figure class="app-screenshot">
-    <a href="../assets/imgs/privacy-1.1.png" target="_blank" rel="noopener noreferrer">
-      <img src="../assets/imgs/privacy-1.1.webp" alt="Screenshot 1.1: the card-management icon is circled on the Endfield card in the SKPORT profile." width="720" height="1467" loading="lazy" />
+    <a href="../../assets/imgs/privacy-1.1.png" target="_blank" rel="noopener noreferrer">
+      <img src="../../assets/imgs/privacy-1.1.webp" alt="Screenshot 1.1: the card-management icon is circled on the Endfield card in the SKPORT profile." width="720" height="1467" loading="lazy" />
     </a>
     <figcaption><strong>1.1</strong> Open the Endfield card's management controls from your profile.</figcaption>
   </figure>
   <figure class="app-screenshot">
-    <a href="../assets/imgs/privacy-1.2.png" target="_blank" rel="noopener noreferrer">
-      <img src="../assets/imgs/privacy-1.2.webp" alt="Screenshot 1.2: Manage Character Cards with Show My Character Cards and Show My Character Game Data enabled." width="720" height="1479" loading="lazy" />
+    <a href="../../assets/imgs/privacy-1.2.png" target="_blank" rel="noopener noreferrer">
+      <img src="../../assets/imgs/privacy-1.2.webp" alt="Screenshot 1.2: Manage Character Cards with Show My Character Cards and Show My Character Game Data enabled." width="720" height="1479" loading="lazy" />
     </a>
     <figcaption><strong>1.2</strong> Enable global card visibility and game-data access.</figcaption>
   </figure>
 </div>
 
-## Section privacy: choose which data is public
+## Choose which sections are public
 
 The **2.x screenshots** show the settings for individual sections inside your
 Endfield card.
@@ -72,14 +72,14 @@ Endfield card.
 
 <div class="screenshot-grid">
   <figure class="app-screenshot">
-    <a href="../assets/imgs/privacy-2.1.png" target="_blank" rel="noopener noreferrer">
-      <img src="../assets/imgs/privacy-2.1.webp" alt="Screenshot 2.1: the settings icon is circled at the upper right of the detailed Endfield card." width="720" height="1477" loading="lazy" />
+    <a href="../../assets/imgs/privacy-2.1.png" target="_blank" rel="noopener noreferrer">
+      <img src="../../assets/imgs/privacy-2.1.webp" alt="Screenshot 2.1: the settings icon is circled at the upper right of the detailed Endfield card." width="720" height="1477" loading="lazy" />
     </a>
     <figcaption><strong>2.1</strong> Open settings inside the Endfield card.</figcaption>
   </figure>
   <figure class="app-screenshot">
-    <a href="../assets/imgs/privacy-2.2.png" target="_blank" rel="noopener noreferrer">
-      <img src="../assets/imgs/privacy-2.2.webp" alt="Screenshot 2.2: Display Module settings with individual sections set to Public and the Confirm button at the bottom." width="720" height="1469" loading="lazy" />
+    <a href="../../assets/imgs/privacy-2.2.png" target="_blank" rel="noopener noreferrer">
+      <img src="../../assets/imgs/privacy-2.2.webp" alt="Screenshot 2.2: Display Module settings with individual sections set to Public and the Confirm button at the bottom." width="720" height="1469" loading="lazy" />
     </a>
     <figcaption><strong>2.2</strong> Choose Public for the required sections, then tap Confirm.</figcaption>
   </figure>
@@ -98,7 +98,7 @@ public visibility. These methods stay bound to the supplied account.
 
 ## Check your setup
 
-After saving your settings, use your copied ID in a public request:
+After saving, test the copied ID inside an open client context.
 
 ```python
 user = await client.endfield.verify_skid(skport_id)

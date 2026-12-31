@@ -1,0 +1,204 @@
+site_name: skport-py
+site_description: Async Python client for global SKPORT and Arknights Endfield profiles, builds, wiki data and account reports.
+site_url: https://mr-lord-rex.github.io/skport-py/
+repo_name: MR-LORD-REX/skport-py
+repo_url: https://github.com/MR-LORD-REX/skport-py
+edit_uri: edit/main/docs/
+copyright: Released under GPL-3.0-only
+strict: true
+site_dir: site
+watch:
+  - src/skport
+  - scripts/model_reference.py
+
+theme:
+  name: material
+  language: en
+  favicon: assets/favicon.svg
+  logo: assets/favicon.svg
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.path
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+extra_css:
+  - assets/css/site.css
+extra_javascript:
+  - assets/js/legacy-links.js
+
+hooks:
+  - scripts/model_reference.py
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              returns_multiple_items: false
+              returns_named_value: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_source: false
+            show_signature_annotations: true
+            annotations_path: source
+            separate_signature: true
+            signature_crossrefs: true
+            show_overloads: false
+            line_length: 76
+            members_order: source
+            merge_init_into_class: true
+            filters: ["!^_"]
+            show_attribute_values: false
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: false
+      line_spans: ""
+      line_anchors: ""
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Authentication: getting-started/account-tokens.md
+      - SKPORT ID and privacy: guides/skport-id-and-privacy.md
+      - Quickstart: getting-started/quickstart.md
+      - Initialization: getting-started/initialization.md
+      - Configuration and languages: getting-started/configuration.md
+  - Guides:
+      - Public profiles: guides/public-profiles.md
+      - Working with responses: guides/working-with-responses.md
+      - Character builds: guides/character-builds.md
+      - Stat calculation: guides/stat-calculation.md
+      - Owner accounts: guides/owner-accounts.md
+      - Pull history: guides/pull-history.md
+      - Wiki and banners: guides/wiki.md
+      - Assets and images: guides/assets-and-images.md
+      - Errors and retries: guides/errors-and-retries.md
+  - Clients:
+      - clients/index.md
+      - Endfield:
+          - clients/endfield/index.md
+          - Profiles and identity: clients/endfield/profiles.md
+          - Character builds: clients/endfield/builds.md
+          - Activity and reports: clients/endfield/reports.md
+          - Owner operations: clients/endfield/owner.md
+          - Wiki and game data: clients/endfield/wiki.md
+  - API reference:
+      - api/index.md
+      - Shared client:
+          - Client and registry: api/client.md
+          - Configuration: api/config.md
+          - Exceptions: api/exceptions.md
+      - Raw API:
+          - Account and community: api/raw.md
+          - Endfield endpoints: api/endfield.md
+          - Pull records: api/pulls.md
+          - Request pipeline: api/requests.md
+          - Endpoint paths: api/endpoints.md
+      - Infrastructure:
+          - Authentication: api/auth.md
+          - Assets: api/assets.md
+          - Transport: api/transport.md
+          - Cache and diagnostics: api/utilities.md
+      - Endfield processing:
+          - Role and character selection: api/selection.md
+          - Asset resolution: api/resolution.md
+          - Calculation: api/calculation.md
+          - Profiles and reports: api/normalize-profiles.md
+          - Builds and loadouts: api/normalize-builds.md
+          - Wiki and catalogs: api/normalize-wiki.md
+          - Shared conversions: api/conversions.md
+  - Models:
+      - models/index.md
+      - Shared records:
+          - Base and identity: models/common.md
+          - Images and items: models/images.md
+      - Profiles and reports:
+          - Social and verification: models/user.md
+          - Player cards: models/profile.md
+          - Activity and world: models/world.md
+          - Monument and contracts: models/endgame.md
+      - Character builds:
+          - Characters: models/character.md
+          - Weapons and equipment: models/equipment.md
+          - Skills and talents: models/skills.md
+          - Statistics: models/stats.md
+      - Owner records:
+          - Attendance: models/attendance.md
+          - Inventory: models/inventory.md
+          - Pull history: models/pulls.md
+      - Game reference:
+          - Banners and news: models/reference.md
+          - Wiki discovery: models/wiki-catalog.md
+          - Articles and materials: models/wiki.md
+          - Documents and tables: models/wiki-blocks.md
+          - Operator reference: models/wiki-operator.md
+          - Upgrade costs: models/wiki-upgrade.md
+  - Examples:
+      - examples/index.md
+      - Offline walkthrough: examples/offline.md
+      - Read a profile: examples/profile.md
+      - Save pull records: examples/history.md
+  - Development:
+      - Contributing: development/contributing.md
+      - Project structure: development/project-structure.md
+      - Documentation and Pages: development/documentation.md
+      - Releasing: development/releasing.md
+  - FAQ: faq.md
+  - Changelog: changelog.md

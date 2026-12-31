@@ -13,8 +13,23 @@ dynamic = ["version"]
 authors = [{name = "sora", email = "sahikast6@gmail.com"}]
 dependencies = ["aiohttp>=3.9,<4", "pydantic>=2.8,<3"]
 
+[project.urls]
+Documentation = "https://mr-lord-rex.github.io/skport-py/"
+Repository = "https://github.com/MR-LORD-REX/skport-py"
+Issues = "https://github.com/MR-LORD-REX/skport-py/issues"
+Changelog = "https://mr-lord-rex.github.io/skport-py/changelog/"
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9", "mypy>=1.14", "build>=1.2"]
+docs = [
+    "mkdocs>=1.6.1,<2",
+    "mkdocs-material>=9.6,<10",
+    "mkdocstrings>=1.0.8,<2",
+    "mkdocstrings-python>=2.0,<3",
+    "griffelib>=2,<3",
+    "beautifulsoup4>=4.12,<5",
+    "ruff>=0.9",
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "skport._version.__version__"}
@@ -26,11 +41,11 @@ where = ["src"]
 skport = ["py.typed"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "src/skport"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-m 'not live'"
+addopts = "--doctest-modules -m 'not live'"
 markers = ["live: explicit network checks requiring locally supplied credentials"]
 
 [tool.ruff]

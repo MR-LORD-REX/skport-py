@@ -1,4 +1,6 @@
 .venv/
+site/
+release-artifacts/
 dist/
 build/
 *.egg-info/
