@@ -8,6 +8,7 @@ are dataclasses and have their own [identity reference](../api/selection.md).
 ```python
 from skport.games.endfield.models import CharacterBuild, PlayerCard, SocialProfile
 
+
 def visible_names(card: PlayerCard) -> list[str]:
     return [character.name for character in card.characters]
 ```
